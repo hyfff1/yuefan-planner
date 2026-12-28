@@ -4,7 +4,7 @@
 
 ## 在线入口与源码
 
-- **正式公网成品**：https://yuefan.dingxi-hk.workers.dev
+- **正式公网成品**：https://yuefan-planner.dingxi-hk.workers.dev
 - **GitHub 公开仓库**：https://github.com/hyfff1/yuefan-planner
 - **桌面一站式文件夹**：`D:\用户文件\桌面\随便吧`
 
@@ -12,7 +12,7 @@
 
 1. `打开「随便吧」线上版.url` — 双击秒开公网正式版（手机端用 Safari / 浏览器「添加到主屏幕」可当原生 App 用）
 2. `本地预览调试.bat` — 双击自动同步本地数据库并启动本地热更新预览（`http://localhost:5173/`）
-3. `一键发布更新到线上.bat` — 改完代码后双击自动跑单元测试 → 同步远端 D1 迁移 → 构建并发布上线
+3. `一键发布更新到线上.bat` — 改完代码后双击自动跑单元测试 → git push 触发 Cloudflare 云端自动构建部署（免本地登录）
 
 ## 核心特性
 
