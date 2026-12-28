@@ -349,7 +349,7 @@ export const ProfileCommentsPanel: React.FC<ProfileCommentsPanelProps> = ({
           大家的情况（{participants.length}）
         </h3>
         {participants.length === 0 ? (
-          <p className="text-xs text-[#5D6E68]">先把链接甩到微信群摇人吧～</p>
+          <p className="text-xs text-[#5D6E68]">暂无其他成员，分享链接即可加入。</p>
         ) : (
           <div className="divide-y divide-[#E3E8E1]">
             {participants.map((p) => (
@@ -399,7 +399,7 @@ export const ProfileCommentsPanel: React.FC<ProfileCommentsPanelProps> = ({
         </div>
 
         {comments.length === 0 ? (
-          <p className="text-xs text-[#5D6E68] py-2">还没有留言，来提醒一句「谁带 UNO」吧</p>
+          <p className="text-xs text-[#5D6E68] py-2">暂无留言</p>
         ) : (
           <div className="space-y-2">
             {comments.map((c) => {
@@ -465,7 +465,7 @@ export const ProfileCommentsPanel: React.FC<ProfileCommentsPanelProps> = ({
                 setCommentErr('');
               }}
               maxLength={280}
-              placeholder="说点什么，比如：谁带 UNO？"
+              placeholder="写一条留言"
               className="flex-1 h-10 px-3.5 rounded-full bg-[#F1F4F0] text-base sm:text-sm text-[#182420] placeholder:text-[#96A59F] focus:outline-none"
             />
             <button

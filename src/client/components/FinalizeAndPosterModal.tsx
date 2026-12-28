@@ -219,7 +219,7 @@ export const FinalizeAndPosterModal: React.FC<FinalizeAndPosterModalProps> = ({
           <div className="flex items-center gap-2">
             <AppIcon name={mode === 'poster' ? 'poster' : 'crown'} active size={18} color="#1D3B34" />
             <h3 className="text-base font-bold text-[#182420]">
-              {mode === 'poster' ? (isFinalized ? '邀请函长图' : '热门方案预览卡') : '拍板定局'}
+              {mode === 'poster' ? (isFinalized ? '邀请函长图' : '热门方案预览卡') : '确认定局'}
             </h3>
           </div>
           <button
@@ -266,7 +266,7 @@ export const FinalizeAndPosterModal: React.FC<FinalizeAndPosterModalProps> = ({
         {mode === 'finalize' && room.isHost && (
           <form onSubmit={handleFinalizeSubmit} className="space-y-3">
             <p className="text-xs text-[#5D6E68]">
-              已自动填入当前最佳组合，确认后一键锁定并生成可长按保存的极简邀请卡。
+              已填入当前最多人选的方案，确认后生成邀请卡。
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               <div>

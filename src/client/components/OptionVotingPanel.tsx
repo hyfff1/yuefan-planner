@@ -193,12 +193,12 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
         <div className="surface-card px-3.5 py-3 flex items-start gap-2.5 text-xs text-[#5D6E68]">
           <AppIcon name="blind" active size={16} color="#1D3B34" className="shrink-0 mt-0.5" />
           <div className="leading-relaxed">
-            <span className="font-semibold text-[#182420]">盲投模式进行中</span>（已有 {submittedCount} 人提交）。当前按添加顺序展示，投出第一票后解锁真实排名！
+            盲投中（已有 {submittedCount} 人提交），提交后显示排名。
           </div>
         </div>
       )}
 
-      {/* Subtle quota caption + one-tap 全选赞（我都行） */}
+      {/* Subtle quota caption + one-tap select all */}
       <div className="flex items-center justify-between gap-2 text-xs text-[#96A59F] px-1">
         <span className="tabular-nums truncate">
           超爱 {Math.max(0, MAX_SPECIAL - mySuperCount)}/{MAX_SPECIAL} · 排雷{' '}
@@ -223,7 +223,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
                 : 'bg-[#E9F0EC] text-[#1D3B34] hover:bg-[#DCE4DB]'
             }`}
           >
-            {allLikedOrVoted ? '已全选赞' : '全选赞（我都行）'}
+            {allLikedOrVoted ? '已全选赞' : '全选赞'}
           </button>
         )}
       </div>
@@ -528,7 +528,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[#5D6E68] mb-1">
-                  一句话安利（可选）
+                  备注（可选）
                 </label>
                 <input
                   value={note}
@@ -547,7 +547,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
               disabled={submitting}
               className="w-full h-11 rounded-full bg-[#1D3B34] text-white text-sm font-medium hover:bg-[#162E28] disabled:opacity-60 cursor-pointer"
             >
-              {submitting ? '提交中…' : '确认提名并自动点赞'}
+              {submitting ? '提交中…' : '确认添加'}
             </button>
           </form>
         </div>

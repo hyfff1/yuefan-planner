@@ -357,7 +357,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     });
     try {
       await bulkLikeCategory(eventId, category, enable);
-      flashToast(enable ? '已全选点赞（我都行）' : '已取消全部点赞');
+      flashToast(enable ? '已全选点赞' : '已取消全部点赞');
       await loadRoom(false);
     } catch (err) {
       flashToast(err instanceof Error ? err.message : '操作失败');
@@ -451,7 +451,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                 <div className="space-y-0.5 min-w-0">
                   <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1D3B34]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#1D3B34]" />
-                    已拍板定局
+                    已定局
                   </div>
                   <div className="text-sm font-bold text-[#182420] tabular-nums">
                     {room.event.finalized.dateLabel} {room.event.finalized.timeRange}
@@ -853,7 +853,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
               <div className="flex items-center gap-2">
                 <AppIcon name="poster" active size={17} color="#1D3B34" />
                 <h3 className="text-base font-bold text-[#182420]">
-                  {isFinalized ? '定局邀请卡 · 分享到微信' : '邀约邀请卡 · 分享到微信'}
+                  邀请卡
                 </h3>
               </div>
               <button
@@ -881,7 +881,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
             </div>
 
             <p className="text-xs text-center text-[#5D6E68] leading-relaxed">
-              微信内长按图片即可转发到群聊 · 朋友长按识别二维码或点蓝色链接 1 秒直达
+              长按图片可保存或转发到微信群，或直接复制下方链接
             </p>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -912,7 +912,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                 className="h-11 rounded-full bg-[#1D3B34] text-white text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-[#162E28] cursor-pointer"
               >
                 <AppIcon name={copiedLink ? 'check' : 'copy'} size={14} color="#FFFFFF" />
-                {copiedLink ? '已复制微信文案' : '复制微信直达文案'}
+                {copiedLink ? '已复制文案' : '复制分享文案'}
               </button>
 
               <a

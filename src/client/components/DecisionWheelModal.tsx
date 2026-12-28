@@ -219,18 +219,18 @@ export const DecisionWheelModal: React.FC<DecisionWheelModalProps> = ({
 
         {winner && (
           <div className="rounded-2xl bg-[#F1F4F0] p-4 text-center space-y-2.5">
-            <div className="text-xs text-[#5D6E68]">天选结果</div>
+            <div className="text-xs text-[#5D6E68]">抽中结果</div>
             <div className="text-lg font-bold text-[#182420]">{winner.title}</div>
             <div className="flex items-center justify-center gap-2 pt-0.5">
               <button
                 type="button"
                 onClick={async () => {
-                  const ok = await copyToClipboard(`【转盘抽签结果】最终选中：${winner.title}！`);
+                  const ok = await copyToClipboard(`转盘抽签结果：${winner.title}`);
                   if (ok) setCopied(true);
                 }}
                 className="px-3.5 py-1.5 rounded-full bg-white border border-[#DCE4DB] text-xs font-medium text-[#182420] cursor-pointer"
               >
-                {copied ? '已复制战报' : '复制战报'}
+                {copied ? '已复制' : '复制结果'}
               </button>
               {isHost && onPickAsFinal && (
                 <button

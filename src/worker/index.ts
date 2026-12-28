@@ -873,7 +873,7 @@ app.post('/api/events/:id/finalize', async (c) => {
   if (!event) return c.json({ error: '未找到该聚会局' }, 404);
 
   const isHost = await checkHostAuth(event, c.req.header('x-host-token'), c.req.header('x-host-pin'));
-  if (!isHost) return c.json({ error: '需要发起人权限才能拍板定局' }, 403);
+  if (!isHost) return c.json({ error: '需要发起人权限才能定局' }, 403);
 
   const raw = await c.req.json().catch(() => null);
   const parsed = finalizeSchema.safeParse(raw);
@@ -953,9 +953,7 @@ app.get('/e/:id', async (c) => {
     const count = countRow?.cnt ?? 0;
     const statusText = event.status === 'finalized' ? '已定局' : `已有 ${count} 人参与`;
     const ogTitle = `${event.title} · ${statusText} | 随便吧`;
-    const ogDesc = event.description
-      ? `${event.description}（点开免注册填写有空时间与想吃的餐厅）`
-      : '点开免注册选有空时间、投票餐厅与活动，悄悄避雷不伤和气。';
+    const ogDesc = event.description || '选有空时间，投吃什么和玩什么。';
 
     return new HTMLRewriter()
       .on('title', {

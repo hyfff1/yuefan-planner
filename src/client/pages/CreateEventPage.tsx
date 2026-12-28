@@ -215,21 +215,9 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
   return (
     <div className="min-h-screen bg-[#F4F6F3] text-[#182420]">
       <div className="max-w-[480px] mx-auto px-4 py-7 sm:py-11 space-y-5">
-        {/* Clean editorial header */}
-        <header className="space-y-1.5 px-1">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5D6E68]">
-              <span className="w-2 h-2 rounded-full bg-[#1D3B34]" />
-              随便吧
-            </span>
-            <span className="text-xs text-[#96A59F]">专治“我都行”与“看你们”</span>
-          </div>
-          <h1 className="text-[26px] font-bold tracking-tight text-[#182420] leading-tight">
-            发起一场不用纠结的局
-          </h1>
-          <p className="text-sm text-[#5D6E68]">
-            选好日子、餐厅与玩法，甩进群里大家一起拍板。
-          </p>
+        <header className="px-1 flex items-center gap-2">
+          <span className="w-2.5 h-2.5 rounded-full bg-[#1D3B34]" />
+          <h1 className="text-[22px] font-bold tracking-tight text-[#182420]">随便吧</h1>
         </header>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -408,7 +396,7 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
                   我本人默认以上时间全都有空
                 </div>
                 <p className="text-xs text-[#5D6E68]">
-                  建好自动帮你全选档期，进房间不用自己再涂一遍
+                  建好自动选满以上时间段，不用再手涂。
                 </p>
               </div>
               <button
@@ -670,10 +658,10 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
                   <div className="space-y-0.5">
                     <div className="text-xs font-semibold text-[#182420] flex items-center gap-1.5">
                       <AppIcon name="blind" active={blindMode} size={15} color="#1D3B34" />
-                      开启盲投模式（防从众）
+                      盲投模式
                     </div>
                     <p className="text-xs text-[#5D6E68] leading-relaxed">
-                      朋友提交自己的选择前，隐藏他人的热力图与票数排序。
+                      提交自己的选择前，不显示他人的选择与票数。
                     </p>
                   </div>
                   <button
@@ -697,10 +685,10 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
                   <div className="space-y-0.5">
                     <div className="text-xs font-semibold text-[#182420] flex items-center gap-1.5">
                       <AppIcon name="diet" active={enableBudget} size={15} color="#1D3B34" />
-                      收集人均预算（默认关闭）
+                      收集人均预算
                     </div>
                     <p className="text-xs text-[#5D6E68] leading-relaxed">
-                      开启后朋友可勾选 ≤200 / 400 / 600 / 800 预算上限，默认关闭更轻松。
+                      开启后可选择预算上限（≤200 / 400 / 600 / 800）。
                     </p>
                   </div>
                   <button
@@ -725,7 +713,7 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
                     换设备管理密码（可选，4 位）
                   </label>
                   <p className="text-xs text-[#5D6E68] mb-2 leading-relaxed">
-                    本机默认自动记住你是发起人，可直接留空；只有换手机/电脑拍板定局时才需要输这个密码。
+                    本机默认记住发起人身份，可留空；换设备定局时使用。
                   </p>
                   <input
                     value={hostPin}
@@ -750,7 +738,7 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
             disabled={submitting}
             className="w-full h-12 rounded-full bg-[#1D3B34] text-white text-sm font-semibold hover:bg-[#162E28] disabled:opacity-60 transition-colors cursor-pointer"
           >
-            {submitting ? '正在创建…' : '创建聚会局并生成分享链接'}
+            {submitting ? '正在创建…' : '创建并生成邀请卡'}
           </button>
         </form>
 

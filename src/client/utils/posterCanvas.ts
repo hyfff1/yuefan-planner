@@ -160,9 +160,6 @@ export async function generateShareInviteCard(input: ShareInviteCardInput): Prom
   if (input.description.trim()) {
     rows.push({ label: '补充', value: input.description.trim() });
   }
-  if (input.blindMode) {
-    rows.push({ label: '规则', value: '盲投模式 · 提交后解锁他人选择，防从众' });
-  }
 
   mCtx.font = `500 29px ${FONT_STACK}`;
   const valueOffsetX = 166;
@@ -324,16 +321,14 @@ export async function generateShareInviteCard(input: ShareInviteCardInput): Prom
   ctx.stroke();
 
   ctx.fillStyle = '#182420';
-  ctx.font = `600 32px ${FONT_STACK}`;
-  ctx.fillText('微信长按识别二维码', padX, footerTop + 76);
+  ctx.font = `600 30px ${FONT_STACK}`;
+  ctx.fillText('长按识别二维码加入', padX, footerTop + 82);
   ctx.fillStyle = '#5D6E68';
-  ctx.font = `400 25px ${FONT_STACK}`;
-  ctx.fillText('免注册 1 秒进房选时间、投吃喝玩乐', padX, footerTop + 126);
   ctx.font = `400 24px ${FONT_STACK}`;
-  ctx.fillText('也可直接点击微信群里的蓝色链接打开', padX, footerTop + 170);
+  ctx.fillText('微信内免登录，直接选时间投票', padX, footerTop + 132);
   ctx.fillStyle = '#1D3B34';
   ctx.font = `500 24px ${FONT_STACK}`;
-  ctx.fillText('随便吧 · 专治“我都随便”', padX, footerTop + 216);
+  ctx.fillText('随便吧', padX, footerTop + 182);
 
   const qrDataUrl = await QRCode.toDataURL(input.shareUrl, {
     width: 420,
@@ -596,7 +591,7 @@ export async function generateInvitationPoster(input: PosterInput): Promise<stri
   ctx.fillStyle = '#182420';
   ctx.font = `600 32px ${FONT_STACK}`;
   ctx.fillText(
-    input.isFinalized ? '微信长按识别二维码查看最新安排' : '微信长按识别二维码一起投票',
+    input.isFinalized ? '长按识别二维码查看详情' : '长按识别二维码参与投票',
     padX,
     footerTop + 86
   );
@@ -605,7 +600,7 @@ export async function generateInvitationPoster(input: PosterInput): Promise<stri
   ctx.fillText('长按图片可保存或转发至微信群', padX, footerTop + 138);
   ctx.fillStyle = '#1D3B34';
   ctx.font = `500 24px ${FONT_STACK}`;
-  ctx.fillText('随便吧 · 专治“我都随便”', padX, footerTop + 188);
+  ctx.fillText('随便吧', padX, footerTop + 188);
 
   const qrDataUrl = await QRCode.toDataURL(input.shareUrl, {
     width: 420,
@@ -634,11 +629,8 @@ export function buildWeChatInviteText(input: {
   blindMode: boolean;
   shareUrl: string;
 }): string {
-  const statusLine =
-    input.totalParticipants > 0
-      ? `已有 ${input.totalParticipants} 人加入啦${input.blindMode ? '（盲投模式，先填后看）' : ''}`
-      : '点开免注册，1 分钟填完';
-  return `来约饭啦！「${input.eventTitle}」\n${statusLine}\n选有空时间、投吃啥玩啥、顺便填忌口，点下方链接直接打开：\n${input.shareUrl}`;
+  const status = input.totalParticipants > 0 ? `（已有 ${input.totalParticipants} 人填了）` : '';
+  return `${input.eventTitle}${status}\n大家有空点一下选时间和吃啥玩啥：\n${input.shareUrl}`;
 }
 
 export function buildWeChatAnnouncementText(input: {
@@ -649,7 +641,7 @@ export function buildWeChatAnnouncementText(input: {
   shareUrl: string;
 }): string {
   const lines: string[] = [
-    `【约局已定】${input.eventTitle}`,
+    `【聚会确认】${input.eventTitle}`,
     `时间：${input.plan.dateLabel} ${input.plan.timeRange}`,
   ];
   if (input.plan.foodTitle) {
@@ -673,6 +665,6 @@ export function buildWeChatAnnouncementText(input: {
     .map((p) => `${p.name}(${p.travelNote.trim()})`);
   if (travel.length > 0) lines.push(`出行备注：${travel.join('、')}`);
   if (input.plan.notes.trim()) lines.push(`补充说明：${input.plan.notes.trim()}`);
-  lines.push(`点击下方链接查看详情与备注：\n${input.shareUrl}`);
+  lines.push(`详情链接：\n${input.shareUrl}`);
   return lines.join('\n');
 }

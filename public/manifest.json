@@ -1,7 +1,7 @@
 {
-  "name": "随便吧 · 聚会约饭协同",
+  "name": "随便吧",
   "short_name": "随便吧",
-  "description": "专治微信群全员“我都随便”：按小时选时间、投票吃啥玩啥、盲投防从众、生成高定邀请卡。",
+  "description": "和朋友定时间、选餐厅与活动。",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F4F6F3",
