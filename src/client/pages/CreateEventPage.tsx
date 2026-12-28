@@ -10,7 +10,7 @@ import {
 } from '../utils/recentRooms.ts';
 
 interface CreateEventPageProps {
-  onCreated: (eventId: string) => void;
+  onCreated: (eventId: string, justCreated?: boolean) => void;
 }
 
 interface CalDay {
@@ -199,7 +199,7 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
         try { localStorage.setItem(`yueyiju:autoAllAvail:${res.id}`, '1'); } catch { /* ignore */ }
       }
       saveRecentRoom({ id: res.id, title: title.trim(), role: 'host' });
-      onCreated(res.id);
+      onCreated(res.id, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : '创建失败，请重试');
     } finally {
@@ -763,7 +763,7 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => onCreated(r.id)}
+                  onClick={() => onCreated(r.id, false)}
                   className="w-full py-2.5 flex items-center justify-between gap-2 text-left hover:opacity-75 transition-opacity cursor-pointer"
                 >
                   <div className="min-w-0 flex items-center gap-2">

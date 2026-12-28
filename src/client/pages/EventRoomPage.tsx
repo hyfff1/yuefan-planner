@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   formatDateShort,
   makeSlotKey,
@@ -27,7 +26,12 @@ import {
   verifyHostPin,
 } from '../api.ts';
 import { downloadEventIcs } from '../utils/icsExport.ts';
-import { buildWeChatAnnouncementText, buildWeChatInviteText } from '../utils/posterCanvas.ts';
+import {
+  buildWeChatAnnouncementText,
+  buildWeChatInviteText,
+  generateInvitationPoster,
+  generateShareInviteCard,
+} from '../utils/posterCanvas.ts';
 import { saveLastNickname, saveRecentRoom } from '../utils/recentRooms.ts';
 import { AppIcon } from '../components/Icons.tsx';
 import { AvatarStack } from '../components/MorandiAvatars.tsx';
@@ -55,8 +59,10 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
   // Modals
   const [showJoin, setShowJoin] = useState(false);
   const [showShare, setShowShare] = useState(false);
-  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [shareCardUrl, setShareCardUrl] = useState('');
+  const [shareCardGenerating, setShareCardGenerating] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedRawUrl, setCopiedRawUrl] = useState(false);
   const [wheelCategory, setWheelCategory] = useState<OptionCategory | null>(null);
   const [finalizeModalMode, setFinalizeModalMode] = useState<'finalize' | 'poster' | null>(null);
   const [wheelPickedOverride, setWheelPickedOverride] = useState<{
@@ -103,6 +109,15 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     void loadRoom(true);
   }, [loadRoom]);
 
+  // Auto-open Share Invitation Card right after event creation (?share=1), then clean URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('share') === '1') {
+      setShowShare(true);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [eventId]);
+
   // Poll every 15s AND refresh immediately when user switches back from WeChat
   useEffect(() => {
     const id = setInterval(() => {
@@ -122,16 +137,65 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     };
   }, [loadRoom]);
 
+  const shareCardSignature = useMemo(() => {
+    if (!room) return '';
+    return JSON.stringify({
+      status: room.event.status,
+      title: room.event.title,
+      description: room.event.description,
+      dates: room.event.dates,
+      startHour: room.event.startHour,
+      endHour: room.event.endHour,
+      blindMode: room.event.blindMode,
+      enableBudget: room.event.enableBudget,
+      finalized: room.event.finalized,
+      foods: room.foodOptions.map((o) => o.title),
+      activities: room.activityOptions.map((o) => o.title),
+      participants: room.participants.map((p) => ({ name: p.name, travelNote: p.travelNote })),
+      dietary: room.dietarySummary,
+      shareUrl,
+    });
+  }, [room, shareUrl]);
+
   useEffect(() => {
-    if (!showShare) return;
-    QRCode.toDataURL(shareUrl, {
-      width: 280,
-      margin: 1,
-      color: { dark: '#1D3B34', light: '#FFFFFF' },
-    })
-      .then(setQrDataUrl)
-      .catch(() => {});
-  }, [showShare, shareUrl]);
+    if (!showShare || !room) return;
+    let cancelled = false;
+    setShareCardGenerating(true);
+    const task =
+      room.event.status === 'finalized' && room.event.finalized
+        ? generateInvitationPoster({
+            eventTitle: room.event.title,
+            plan: room.event.finalized,
+            participants: room.participants,
+            dietarySummary: room.dietarySummary,
+            shareUrl,
+            isFinalized: true,
+            enableBudget: room.event.enableBudget,
+          })
+        : generateShareInviteCard({
+            eventTitle: room.event.title,
+            description: room.event.description,
+            dates: room.event.dates,
+            startHour: room.event.startHour,
+            endHour: room.event.endHour,
+            foodTitles: room.foodOptions.map((o) => o.title),
+            activityTitles: room.activityOptions.map((o) => o.title),
+            participants: room.participants,
+            blindMode: room.event.blindMode,
+            shareUrl,
+          });
+    task
+      .then((url) => {
+        if (!cancelled) setShareCardUrl(url);
+      })
+      .finally(() => {
+        if (!cancelled) setShareCardGenerating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showShare, shareCardSignature]);
 
   useEffect(() => {
     if (!showJoin && !showShare) return;
@@ -360,11 +424,12 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
 
             <button
               type="button"
-              aria-label="分享"
+              aria-label={isFinalized ? '分享邀请卡' : '打开邀请卡'}
               onClick={() => setShowShare(true)}
-              className="w-8 h-8 rounded-full bg-white border border-[#E3E8E1] shadow-2xs inline-flex items-center justify-center cursor-pointer hover:bg-[#F8FAF7]"
+              className="h-8 px-2.5 rounded-full bg-white border border-[#E3E8E1] shadow-2xs text-xs font-medium text-[#182420] inline-flex items-center gap-1 cursor-pointer hover:bg-[#F8FAF7]"
             >
-              <AppIcon name="share" size={14} color="#1D3B34" />
+              <AppIcon name="share" size={13} color="#1D3B34" />
+              <span>{isFinalized ? '分享' : '邀请卡'}</span>
             </button>
 
             <button
@@ -782,10 +847,15 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="modal-panel w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-xl"
+            className="modal-panel w-full sm:max-w-md max-h-[92vh] overflow-y-auto bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#182420]">分享到微信群</h3>
+              <div className="flex items-center gap-2">
+                <AppIcon name="poster" active size={17} color="#1D3B34" />
+                <h3 className="text-base font-bold text-[#182420]">
+                  {isFinalized ? '定局邀请卡 · 分享到微信' : '邀约邀请卡 · 分享到微信'}
+                </h3>
+              </div>
               <button
                 type="button"
                 aria-label="关闭"
@@ -796,48 +866,83 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
               </button>
             </div>
 
-            <div className="flex flex-col items-center gap-2 py-1">
-              {qrDataUrl && (
-                <div className="p-3 rounded-2xl bg-[#F1F4F0]">
-                  <img src={qrDataUrl} alt="入局二维码" className="w-44 h-44 rounded-xl block" />
-                </div>
+            <div className="rounded-2xl overflow-hidden bg-[#F1F4F0] min-h-[260px] flex items-center justify-center relative">
+              {shareCardUrl ? (
+                <img
+                  src={shareCardUrl}
+                  alt="聚会邀请卡"
+                  className={`w-full h-auto block transition-opacity ${
+                    shareCardGenerating ? 'opacity-75' : 'opacity-100'
+                  }`}
+                />
+              ) : (
+                <span className="text-xs text-[#5D6E68]">正在生成高清邀请卡…</span>
               )}
-              <p className="text-xs text-[#5D6E68]">扫码或打开链接即可免注册填写</p>
             </div>
 
-            <div className="px-3 py-2.5 rounded-[12px] bg-[#F1F4F0] text-xs text-[#5D6E68] break-all tabular-nums">
-              {shareUrl}
+            <p className="text-xs text-center text-[#5D6E68] leading-relaxed">
+              微信内长按图片即可转发到群聊 · 朋友长按识别二维码或点蓝色链接 1 秒直达
+            </p>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  const text =
+                    isFinalized && room.event.finalized
+                      ? buildWeChatAnnouncementText({
+                          eventTitle: room.event.title,
+                          plan: room.event.finalized,
+                          participants: room.participants,
+                          dietarySummary: room.dietarySummary,
+                          shareUrl,
+                        })
+                      : buildWeChatInviteText({
+                          eventTitle: room.event.title,
+                          totalParticipants: room.totalParticipants,
+                          blindMode: room.event.blindMode,
+                          shareUrl,
+                        });
+                  const ok = await copyToClipboard(text);
+                  if (ok) {
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 2000);
+                  }
+                }}
+                className="h-11 rounded-full bg-[#1D3B34] text-white text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-[#162E28] cursor-pointer"
+              >
+                <AppIcon name={copiedLink ? 'check' : 'copy'} size={14} color="#FFFFFF" />
+                {copiedLink ? '已复制微信文案' : '复制微信直达文案'}
+              </button>
+
+              <a
+                href={shareCardUrl || '#'}
+                download={`${room.event.title}-邀请卡.png`}
+                className={`h-11 rounded-full bg-[#E9EEE8] text-[#182420] text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-[#DCE4DB] ${
+                  shareCardUrl ? '' : 'pointer-events-none opacity-50'
+                }`}
+              >
+                <AppIcon name="poster" size={14} color="#1D3B34" />
+                下载邀请卡 PNG
+              </a>
             </div>
 
-            <button
-              type="button"
-              onClick={async () => {
-                const text =
-                  isFinalized && room.event.finalized
-                    ? buildWeChatAnnouncementText({
-                        eventTitle: room.event.title,
-                        plan: room.event.finalized,
-                        participants: room.participants,
-                        dietarySummary: room.dietarySummary,
-                        shareUrl,
-                      })
-                    : buildWeChatInviteText({
-                        eventTitle: room.event.title,
-                        totalParticipants: room.totalParticipants,
-                        blindMode: room.event.blindMode,
-                        shareUrl,
-                      });
-                const ok = await copyToClipboard(text);
-                if (ok) {
-                  setCopiedLink(true);
-                  setTimeout(() => setCopiedLink(false), 2000);
-                }
-              }}
-              className="w-full h-11 rounded-full bg-[#1D3B34] text-white text-sm font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <AppIcon name={copiedLink ? 'check' : 'copy'} size={14} color="#FFFFFF" />
-              {copiedLink ? '已复制群文案' : isFinalized ? '复制定局群公告' : '复制摇人链接文案'}
-            </button>
+            <div className="px-3 py-2 rounded-[12px] bg-[#F1F4F0] flex items-center justify-between gap-2">
+              <span className="text-xs text-[#5D6E68] truncate tabular-nums">{shareUrl}</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await copyToClipboard(shareUrl);
+                  if (ok) {
+                    setCopiedRawUrl(true);
+                    setTimeout(() => setCopiedRawUrl(false), 2000);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-full bg-white border border-[#E3E8E1] text-[11px] font-medium text-[#1D3B34] shrink-0 cursor-pointer hover:bg-[#F8FAF7]"
+              >
+                {copiedRawUrl ? '已复制' : '仅复制链接'}
+              </button>
+            </div>
           </div>
         </div>
       )}

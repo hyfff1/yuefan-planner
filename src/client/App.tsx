@@ -18,7 +18,7 @@ export const App: React.FC = () => {
 
   const navigate = (to: string) => {
     window.history.pushState({}, '', to);
-    setPathname(to);
+    setPathname(new URL(to, window.location.origin).pathname);
     window.scrollTo({ top: 0 });
   };
 
@@ -26,5 +26,9 @@ export const App: React.FC = () => {
   if (eventId) {
     return <EventRoomPage eventId={eventId} onNavigateHome={() => navigate('/')} />;
   }
-  return <CreateEventPage onCreated={(id) => navigate(`/e/${id}`)} />;
+  return (
+    <CreateEventPage
+      onCreated={(id, justCreated) => navigate(justCreated ? `/e/${id}?share=1` : `/e/${id}`)}
+    />
+  );
 };

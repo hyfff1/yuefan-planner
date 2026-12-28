@@ -1,5 +1,10 @@
 import QRCode from 'qrcode';
-import type { DietaryBudgetSummary, FinalizedPlan, ParticipantPublic } from '../../shared/types.ts';
+import {
+  formatDateMonthDay,
+  type DietaryBudgetSummary,
+  type FinalizedPlan,
+  type ParticipantPublic,
+} from '../../shared/types.ts';
 import { getInitialChar, getMorandiColor } from '../components/MorandiAvatars.tsx';
 
 const FONT_STACK =
@@ -93,6 +98,264 @@ export interface PosterInput {
   enableBudget?: boolean;
 }
 
+export interface ShareInviteCardInput {
+  eventTitle: string;
+  description: string;
+  dates: string[];
+  startHour: number;
+  endHour: number;
+  foodTitles: string[];
+  activityTitles: string[];
+  participants: ParticipantPublic[];
+  blindMode: boolean;
+  shareUrl: string;
+}
+
+function formatHourRange(startHour: number, endHour: number): string {
+  return `${String(startHour).padStart(2, '0')}:00–${String(endHour).padStart(2, '0')}:00`;
+}
+
+function formatDateListLabel(dates: string[], maxItems: number, moreSuffix: (total: number) => string): string {
+  if (dates.length === 0) return '待定日期';
+  const labels = dates.slice(0, maxItems).map((d) => formatDateMonthDay(d));
+  return dates.length > maxItems ? `${labels.join(' · ')} ${moreSuffix(dates.length)}` : labels.join(' · ');
+}
+
+function formatOptionSummary(titles: string[], maxItems = 6): string {
+  if (titles.length === 0) return '欢迎进房自由提名';
+  const shown = titles.slice(0, maxItems).join(' · ');
+  return titles.length > maxItems ? `${shown} 等 ${titles.length} 项` : shown;
+}
+
+/**
+ * Generates Scheme 3 — Editorial Sage Pre-Finalization Share Invitation Card (松林青瓷邀约卡)
+ * Shows dates, time window, food/activity candidates, attendees, and a large WeChat-friendly QR code.
+ */
+export async function generateShareInviteCard(input: ShareInviteCardInput): Promise<string> {
+  const W = 1080;
+  const outerPad = 60;
+  const cardX = outerPad;
+  const cardY = outerPad;
+  const cardW = W - outerPad * 2;
+  const padX = cardX + 68;
+  const innerW = cardW - 136;
+
+  const mCanvas = document.createElement('canvas');
+  const mCtx = mCanvas.getContext('2d');
+  if (!mCtx) throw new Error('无法创建画布');
+
+  mCtx.font = `700 54px ${FONT_STACK}`;
+  const titleLines = wrapText(mCtx, input.eventTitle, innerW, 2);
+
+  const timeRangeLabel = formatHourRange(input.startHour, input.endHour);
+  const headerDatePreview = formatDateListLabel(input.dates, 3, (n) => `等${n}天`);
+  const candidateDateLabel = formatDateListLabel(input.dates, 4, (n) => `等共 ${n} 天`);
+
+  const rows: { label: string; value: string; bold?: boolean }[] = [
+    { label: '候选日期', value: candidateDateLabel, bold: true },
+    { label: '时间段', value: timeRangeLabel, bold: true },
+    { label: '吃什么', value: formatOptionSummary(input.foodTitles, 6) },
+    { label: '玩什么', value: formatOptionSummary(input.activityTitles, 6) },
+  ];
+  if (input.description.trim()) {
+    rows.push({ label: '补充', value: input.description.trim() });
+  }
+  if (input.blindMode) {
+    rows.push({ label: '规则', value: '盲投模式 · 提交后解锁他人选择，防从众' });
+  }
+
+  mCtx.font = `500 29px ${FONT_STACK}`;
+  const valueOffsetX = 166;
+  const wrappedRows = rows.map((r) => ({
+    ...r,
+    lines: wrapText(mCtx, r.value, innerW - valueOffsetX - 36, 2),
+  }));
+  const infoBoxH =
+    60 + wrappedRows.reduce((acc, r) => acc + r.lines.length * 42 + 24, 0) - 8;
+
+  mCtx.font = `500 26px ${FONT_STACK}`;
+  const pillNames =
+    input.participants.length > 0 ? input.participants.map((p) => p.name) : ['等待第一位好友加入'];
+  let pillRows = 1;
+  let px = 0;
+  for (const name of pillNames) {
+    const pw = mCtx.measureText(name).width + 78;
+    if (px > 0 && px + pw > innerW) {
+      pillRows++;
+      px = pw + 14;
+    } else {
+      px += pw + 14;
+    }
+  }
+  const pillsH = 44 + pillRows * 68;
+
+  const headerH = 148 + titleLines.length * 68 + 64;
+  const footerH = 284;
+  const cardH = headerH + 46 + infoBoxH + 48 + pillsH + 48 + footerH;
+  const H = Math.max(1220, outerPad * 2 + cardH);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法创建画布');
+
+  // Outer porcelain sage canvas
+  ctx.fillStyle = '#F4F6F3';
+  ctx.fillRect(0, 0, W, H);
+
+  // Elevated pure white card
+  ctx.save();
+  ctx.shadowColor = 'rgba(29, 59, 52, 0.09)';
+  ctx.shadowBlur = 44;
+  ctx.shadowOffsetY = 18;
+  drawRoundedRect(ctx, cardX, cardY, cardW, H - outerPad * 2, 44);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.restore();
+
+  drawRoundedRect(ctx, cardX, cardY, cardW, H - outerPad * 2, 44);
+  ctx.strokeStyle = '#E3E8E1';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Deep Pine header block (#1D3B34)
+  drawTopRoundedRect(ctx, cardX, cardY, cardW, headerH, 44);
+  ctx.fillStyle = '#1D3B34';
+  ctx.fill();
+
+  const statusText =
+    input.participants.length > 0
+      ? `邀约投票中 · 已有 ${input.participants.length} 人加入`
+      : '邀约投票中 · 等你来选时间';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.font = `500 26px ${FONT_STACK}`;
+  ctx.fillText(statusText, padX, cardY + 76);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.fillText('随便吧 · 邀请卡', cardX + cardW - 68, cardY + 76);
+  ctx.textAlign = 'left';
+
+  let ty = cardY + 150;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 54px ${FONT_STACK}`;
+  for (const tl of titleLines) {
+    ctx.fillText(tl, padX, ty);
+    ty += 68;
+  }
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.font = `500 28px ${FONT_STACK}`;
+  const subtitleLines = wrapText(ctx, `${headerDatePreview}  ${timeRangeLabel}`, innerW, 1);
+  ctx.fillText(subtitleLines[0], padX, ty + 8);
+
+  // Warm sand summary block (#F3EDE2)
+  let y = cardY + headerH + 46;
+  drawRoundedRect(ctx, padX, y, innerW, infoBoxH, 28);
+  ctx.fillStyle = '#F3EDE2';
+  ctx.fill();
+
+  let iy = y + 50;
+  for (const r of wrappedRows) {
+    ctx.fillStyle = '#5D6E68';
+    ctx.font = `500 26px ${FONT_STACK}`;
+    ctx.fillText(r.label, padX + 38, iy);
+
+    ctx.fillStyle = '#182420';
+    ctx.font = `${r.bold ? 600 : 500} 29px ${FONT_STACK}`;
+    for (const line of r.lines) {
+      ctx.fillText(line, padX + valueOffsetX, iy);
+      iy += 42;
+    }
+    iy += 24;
+  }
+
+  y += infoBoxH + 48;
+
+  // Soft sage attendee pills (#E9F0EC)
+  ctx.fillStyle = '#5D6E68';
+  ctx.font = `600 26px ${FONT_STACK}`;
+  ctx.fillText(
+    input.participants.length > 0 ? `已入局伙伴（${input.participants.length} 人）` : '已入局伙伴',
+    padX,
+    y
+  );
+  y += 34;
+
+  let cx = padX;
+  let cy = y;
+  ctx.font = `500 26px ${FONT_STACK}`;
+  for (const name of pillNames) {
+    const pw = mCtx.measureText(name).width + 78;
+    if (cx > padX && cx + pw > padX + innerW) {
+      cx = padX;
+      cy += 68;
+    }
+    drawRoundedRect(ctx, cx, cy, pw, 52, 26);
+    ctx.fillStyle = '#E9F0EC';
+    ctx.fill();
+
+    const mc = getMorandiColor(name);
+    ctx.beginPath();
+    ctx.arc(cx + 27, cy + 26, 17, 0, Math.PI * 2);
+    ctx.fillStyle = mc.bg;
+    ctx.fill();
+    ctx.fillStyle = mc.fg;
+    ctx.font = `600 20px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(getInitialChar(name), cx + 27, cy + 27);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = '#1D3B34';
+    ctx.font = `500 26px ${FONT_STACK}`;
+    ctx.fillText(name, cx + 54, cy + 27);
+    cx += pw + 14;
+  }
+
+  // WeChat Fast-Open Footer
+  const footerTop = cardY + (H - outerPad * 2) - footerH + 14;
+  ctx.strokeStyle = '#E3E8E1';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(padX, footerTop);
+  ctx.lineTo(padX + innerW, footerTop);
+  ctx.stroke();
+
+  ctx.fillStyle = '#182420';
+  ctx.font = `600 32px ${FONT_STACK}`;
+  ctx.fillText('微信长按识别二维码', padX, footerTop + 76);
+  ctx.fillStyle = '#5D6E68';
+  ctx.font = `400 25px ${FONT_STACK}`;
+  ctx.fillText('免注册 1 秒进房选时间、投吃喝玩乐', padX, footerTop + 126);
+  ctx.font = `400 24px ${FONT_STACK}`;
+  ctx.fillText('也可直接点击微信群里的蓝色链接打开', padX, footerTop + 170);
+  ctx.fillStyle = '#1D3B34';
+  ctx.font = `500 24px ${FONT_STACK}`;
+  ctx.fillText('随便吧 · 专治“我都随便”', padX, footerTop + 216);
+
+  const qrDataUrl = await QRCode.toDataURL(input.shareUrl, {
+    width: 420,
+    margin: 2,
+    errorCorrectionLevel: 'M',
+    color: { dark: '#1D3B34', light: '#FFFFFF' },
+  });
+  const qrImg = await loadImage(qrDataUrl);
+  const qrSize = 200;
+  const qrX = cardX + cardW - 68 - qrSize;
+  const qrY = footerTop + 34;
+  drawRoundedRect(ctx, qrX - 10, qrY - 10, qrSize + 20, qrSize + 20, 22);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.strokeStyle = '#E3E8E1';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+
+  return canvas.toDataURL('image/png');
+}
+
 /**
  * Generates Scheme 3 — Editorial Sage Porcelain Invitation Card (松林青瓷邀请卡)
  * Deep pine header (#1D3B34) + warm sand info block (#F3EDE2) + sage pills (#E9F0EC)
@@ -176,7 +439,7 @@ export async function generateInvitationPoster(input: PosterInput): Promise<stri
   const reminderH = reminderLines.length > 0 ? 78 + reminderLines.length * 40 : 0;
 
   const headerH = 148 + titleLines.length * 68 + 64;
-  const footerH = 264;
+  const footerH = 284;
   const cardH =
     headerH +
     46 +
@@ -333,24 +596,27 @@ export async function generateInvitationPoster(input: PosterInput): Promise<stri
   ctx.fillStyle = '#182420';
   ctx.font = `600 32px ${FONT_STACK}`;
   ctx.fillText(
-    input.isFinalized ? '微信扫码查看最新备注' : '微信扫码一起选时间投票',
+    input.isFinalized ? '微信长按识别二维码查看最新安排' : '微信长按识别二维码一起投票',
     padX,
-    footerTop + 92
+    footerTop + 86
   );
   ctx.fillStyle = '#5D6E68';
-  ctx.font = `400 26px ${FONT_STACK}`;
-  ctx.fillText('长按图片即可保存并转发至微信群', padX, footerTop + 140);
-  ctx.fillText('随便吧 · 专治“我都随便”', padX, footerTop + 186);
+  ctx.font = `400 25px ${FONT_STACK}`;
+  ctx.fillText('长按图片可保存或转发至微信群', padX, footerTop + 138);
+  ctx.fillStyle = '#1D3B34';
+  ctx.font = `500 24px ${FONT_STACK}`;
+  ctx.fillText('随便吧 · 专治“我都随便”', padX, footerTop + 188);
 
   const qrDataUrl = await QRCode.toDataURL(input.shareUrl, {
-    width: 320,
-    margin: 1,
+    width: 420,
+    margin: 2,
+    errorCorrectionLevel: 'M',
     color: { dark: '#1D3B34', light: '#FFFFFF' },
   });
   const qrImg = await loadImage(qrDataUrl);
-  const qrSize = 176;
+  const qrSize = 200;
   const qrX = cardX + cardW - 68 - qrSize;
-  const qrY = footerTop + 40;
+  const qrY = footerTop + 34;
   drawRoundedRect(ctx, qrX - 10, qrY - 10, qrSize + 20, qrSize + 20, 22);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
@@ -372,7 +638,7 @@ export function buildWeChatInviteText(input: {
     input.totalParticipants > 0
       ? `已有 ${input.totalParticipants} 人加入啦${input.blindMode ? '（盲投模式，先填后看）' : ''}`
       : '点开免注册，1 分钟填完';
-  return `来约饭啦！「${input.eventTitle}」\n${statusLine}\n选有空时间、投吃啥玩啥、顺便填忌口：${input.shareUrl}`;
+  return `来约饭啦！「${input.eventTitle}」\n${statusLine}\n选有空时间、投吃啥玩啥、顺便填忌口，点下方链接直接打开：\n${input.shareUrl}`;
 }
 
 export function buildWeChatAnnouncementText(input: {
@@ -407,6 +673,6 @@ export function buildWeChatAnnouncementText(input: {
     .map((p) => `${p.name}(${p.travelNote.trim()})`);
   if (travel.length > 0) lines.push(`出行备注：${travel.join('、')}`);
   if (input.plan.notes.trim()) lines.push(`补充说明：${input.plan.notes.trim()}`);
-  lines.push(`房间链接：${input.shareUrl}`);
+  lines.push(`点击下方链接查看详情与备注：\n${input.shareUrl}`);
   return lines.join('\n');
 }
