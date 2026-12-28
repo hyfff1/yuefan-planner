@@ -232,17 +232,19 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     { id: 'profile', label: `备注${room.comments.length > 0 ? ` ${room.comments.length}` : ''}` },
   ];
 
-  // Optimistic voting with friendly toast when moving unique super/veto
+  // Optimistic voting supporting 2 super + 2 veto per category
   const handleVote = async (optionId: string, voteType: VoteType) => {
     const allOpts = [...room.foodOptions, ...room.activityOptions];
     const target = allOpts.find((o) => o.id === optionId);
     if (!target) return;
 
+    const MAX_SPECIAL = 2;
     const categoryList = target.category === 'food' ? room.foodOptions : room.activityOptions;
-    const prevUnique =
-      voteType === 'super' || voteType === 'veto'
-        ? categoryList.find((o) => o.myVote === voteType && o.id !== optionId)
-        : undefined;
+    const otherSameSpecial =
+      (voteType === 'super' || voteType === 'veto') && target.myVote !== voteType
+        ? categoryList.filter((o) => o.myVote === voteType && o.id !== optionId)
+        : [];
+    const willReplace = otherSameSpecial.length >= MAX_SPECIAL ? otherSameSpecial[0] : undefined;
 
     // Optimistically update myVote immediately
     setRoom((prev) => {
@@ -253,7 +255,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
           const toggledOff = opt.myVote === voteType;
           return { ...opt, myVote: toggledOff ? null : voteType };
         }
-        if ((voteType === 'super' || voteType === 'veto') && opt.myVote === voteType) {
+        if (willReplace && opt.id === willReplace.id) {
           return { ...opt, myVote: null };
         }
         return opt;
@@ -263,11 +265,11 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
 
     try {
       await castVote(eventId, optionId, voteType);
-      if (prevUnique) {
+      if (willReplace) {
         flashToast(
           voteType === 'super'
-            ? `已将超爱移至「${target.title}」`
-            : `已将匿名排雷移至「${target.title}」`
+            ? `超爱已满 2 个，已将最早的移至「${target.title}」`
+            : `排雷已满 2 个，已将最早的移至「${target.title}」`
         );
       }
       await loadRoom(false);

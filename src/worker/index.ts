@@ -767,19 +767,27 @@ app.post('/api/events/:id/votes', async (c) => {
     .first<{ id: string; vote_type: VoteType }>();
 
   const now = new Date().toISOString();
+  const MAX_SPECIAL_VOTES = 2;
   const stmts: D1PreparedStatement[] = [];
 
   if (existing && existing.vote_type === voteType) {
     // Toggle off
     stmts.push(c.env.DB.prepare('DELETE FROM votes WHERE id = ?').bind(existing.id));
   } else {
-    // Enforce max 1 super and max 1 veto per participant per category
+    // Enforce max 2 super and max 2 veto per participant per category (oldest replaced when full)
     if (voteType === 'super' || voteType === 'veto') {
-      stmts.push(
-        c.env.DB.prepare(
-          'DELETE FROM votes WHERE event_id = ? AND participant_id = ? AND category = ? AND vote_type = ?'
-        ).bind(eventId, me.id, option.category, voteType)
-      );
+      const sameRes = await c.env.DB.prepare(
+        'SELECT id, option_id FROM votes WHERE event_id = ? AND participant_id = ? AND category = ? AND vote_type = ? AND option_id != ? ORDER BY created_at ASC'
+      )
+        .bind(eventId, me.id, option.category, voteType, optionId)
+        .all<{ id: string; option_id: string }>();
+
+      const excess = sameRes.results.length - (MAX_SPECIAL_VOTES - 1);
+      if (excess > 0) {
+        for (const old of sameRes.results.slice(0, excess)) {
+          stmts.push(c.env.DB.prepare('DELETE FROM votes WHERE id = ?').bind(old.id));
+        }
+      }
     }
     if (existing) {
       stmts.push(c.env.DB.prepare('DELETE FROM votes WHERE id = ?').bind(existing.id));

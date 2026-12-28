@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type {
   DietaryBudgetSummary,
   OptionCategory,
@@ -62,13 +62,30 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const isFood = category === 'food';
-  const mySuperUsed = options.some((o) => o.myVote === 'super');
-  const myVetoUsed = options.some((o) => o.myVote === 'veto');
+  const MAX_SPECIAL = 2;
+  const mySuperCount = options.filter((o) => o.myVote === 'super').length;
+  const myVetoCount = options.filter((o) => o.myVote === 'veto').length;
   const allLikedOrVoted =
     options.length > 0 && options.every((o) => o.myVote !== null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const maxScore = Math.max(1, ...options.map((o) => o.score));
   const hasNoSpicyFriend = dietarySummary.tags.some((t) => t.tag.includes('不吃辣'));
+
+  // Determine true #1 leader from backend-ranked options, then render cards in fixed original order
+  // so clicking like/super/veto NEVER makes cards jump around under the user's finger.
+  const leadingId = useMemo(() => {
+    if (blindLocked) return null;
+    const first = options.find((o) => o.vetoCount === 0 && o.score > 0);
+    return first?.id ?? null;
+  }, [options, blindLocked]);
+
+  const displayOptions = useMemo(
+    () =>
+      [...options].sort(
+        (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+      ),
+    [options]
+  );
 
   useEffect(() => {
     if (!showAdd) return;
@@ -184,7 +201,8 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
       {/* Subtle quota caption + one-tap 全选赞（我都行） */}
       <div className="flex items-center justify-between gap-2 text-xs text-[#96A59F] px-1">
         <span className="tabular-nums truncate">
-          超爱 {mySuperUsed ? '0' : '1'}/1 · 排雷 {myVetoUsed ? '0' : '1'}/1
+          超爱 {Math.max(0, MAX_SPECIAL - mySuperCount)}/{MAX_SPECIAL} · 排雷{' '}
+          {Math.max(0, MAX_SPECIAL - myVetoCount)}/{MAX_SPECIAL}
         </span>
         {options.length > 0 && (
           <button
@@ -220,9 +238,9 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {options.map((opt, idx) => {
+          {displayOptions.map((opt) => {
             const isVetoed = !blindLocked && opt.vetoCount > 0;
-            const isLeading = !blindLocked && idx === 0 && !isVetoed && opt.score > 0;
+            const isLeading = leadingId !== null && opt.id === leadingId;
             const isOverBudget =
               enableBudget &&
               isFood &&
