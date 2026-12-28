@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   formatDateShort,
+  makeSlotKey,
   type EventRoomResponse,
   type OptionCategory,
   type RankedOption,
@@ -11,6 +12,7 @@ import {
   addComment,
   addOption,
   ApiError,
+  bulkLikeCategory,
   castVote,
   clearStoredSessionToken,
   copyToClipboard,
@@ -159,6 +161,23 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     try {
       await joinEvent(eventId, clean, joinPin.trim() || undefined);
       saveLastNickname(clean);
+      try {
+        const autoKey = `yueyiju:autoAllAvail:${eventId}`;
+        if (localStorage.getItem(autoKey) === '1' && room) {
+          const allSlots: string[] = [];
+          for (const d of room.event.dates) {
+            for (let h = room.event.startHour; h < room.event.endHour; h++) {
+              allSlots.push(makeSlotKey(d, h));
+            }
+          }
+          if (allSlots.length > 0) {
+            await saveAvailability(eventId, allSlots);
+          }
+          localStorage.removeItem(autoKey);
+        }
+      } catch {
+        /* non-fatal */
+      }
       await loadRoom(false);
       setShowJoin(false);
       setJoinPin('');
@@ -254,6 +273,28 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
       await loadRoom(false);
     } catch (err) {
       flashToast(err instanceof Error ? err.message : '投票失败');
+      await loadRoom(false);
+    }
+  };
+
+  const handleBulkLike = async (category: OptionCategory, enable: boolean) => {
+    setRoom((prev) => {
+      if (!prev) return prev;
+      const key = category === 'food' ? 'foodOptions' : 'activityOptions';
+      const nextList = prev[key].map((opt) => {
+        if (enable) {
+          return opt.myVote === null ? { ...opt, myVote: 'like' as const } : opt;
+        }
+        return opt.myVote === 'like' ? { ...opt, myVote: null } : opt;
+      });
+      return { ...prev, [key]: nextList };
+    });
+    try {
+      await bulkLikeCategory(eventId, category, enable);
+      flashToast(enable ? '已全选点赞（我都行）' : '已取消全部点赞');
+      await loadRoom(false);
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : '操作失败');
       await loadRoom(false);
     }
   };
@@ -556,6 +597,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
               meId={room.me?.id ?? null}
               isHost={room.isHost}
               onVote={handleVote}
+              onBulkLike={(enable) => handleBulkLike('food', enable)}
               onAdd={async (payload) => {
                 await addOption(eventId, payload);
                 await loadRoom(false);
@@ -583,6 +625,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
               meId={room.me?.id ?? null}
               isHost={room.isHost}
               onVote={handleVote}
+              onBulkLike={(enable) => handleBulkLike('activity', enable)}
               onAdd={async (payload) => {
                 await addOption(eventId, payload);
                 await loadRoom(false);

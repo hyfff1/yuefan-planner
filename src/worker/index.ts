@@ -676,6 +676,70 @@ app.delete('/api/events/:id/options/:optionId', async (c) => {
   return c.json({ ok: true });
 });
 
+// Bulk like/unlike all options in a category ("我都行 / 全选赞")
+const bulkLikeSchema = z.object({
+  category: z.enum(['food', 'activity']),
+  enable: z.boolean(),
+});
+
+app.post('/api/events/:id/votes/bulk-like', async (c) => {
+  const eventId = c.req.param('id');
+  const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
+  if (!me) return c.json({ error: '请先输入昵称加入后再投票' }, 401);
+
+  const raw = await c.req.json().catch(() => null);
+  const parsed = bulkLikeSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: '参数有误' }, 400);
+  }
+
+  const { category, enable } = parsed.data;
+  const now = new Date().toISOString();
+
+  if (!enable) {
+    await c.env.DB.prepare(
+      "DELETE FROM votes WHERE event_id = ? AND participant_id = ? AND category = ? AND vote_type = 'like'"
+    )
+      .bind(eventId, me.id, category)
+      .run();
+    return c.json({ ok: true });
+  }
+
+  const [optRes, voteRes] = await Promise.all([
+    c.env.DB.prepare('SELECT id FROM options WHERE event_id = ? AND category = ?')
+      .bind(eventId, category)
+      .all<{ id: string }>(),
+    c.env.DB.prepare(
+      'SELECT option_id FROM votes WHERE event_id = ? AND participant_id = ? AND category = ?'
+    )
+      .bind(eventId, me.id, category)
+      .all<{ option_id: string }>(),
+  ]);
+
+  const existingOptionIds = new Set(voteRes.results.map((r) => r.option_id));
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare('UPDATE participants SET has_submitted = 1, updated_at = ? WHERE id = ?').bind(
+      now,
+      me.id
+    ),
+  ];
+
+  // Preserve any existing super/veto votes; insert 'like' for all unvoted options
+  for (const opt of optRes.results) {
+    if (!existingOptionIds.has(opt.id)) {
+      stmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO votes (id, event_id, option_id, participant_id, category, vote_type, created_at)
+           VALUES (?, ?, ?, ?, ?, 'like', ?)`
+        ).bind(generateShortId(12), eventId, opt.id, me.id, category, now)
+      );
+    }
+  }
+
+  await c.env.DB.batch(stmts);
+  return c.json({ ok: true });
+});
+
 // Toggle vote (like / super / veto)
 app.post('/api/events/:id/votes', async (c) => {
   const eventId = c.req.param('id');

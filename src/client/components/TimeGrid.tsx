@@ -71,26 +71,36 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
   const [draftSet, setDraftSet] = useState<Set<string>>(() => new Set(myAvailability));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [savedNudge, setSavedNudge] = useState(false);
+  const [touchDragMode, setTouchDragMode] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
   const [highlightFriendId, setHighlightFriendId] = useState<string | null>(null);
 
   const draggingRef = useRef(false);
   const dragModeRef = useRef<'add' | 'remove'>('add');
+  const lastPointerTypeRef = useRef<string>('');
   const draftRef = useRef<Set<string>>(draftSet);
+  const editVersionRef = useRef(0);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dirtyRef = useRef(false);
 
   useEffect(() => {
     draftRef.current = draftSet;
   }, [draftSet]);
 
   useEffect(() => {
-    if (!dirty) {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+
+  // Only sync from server props when there are NO pending local edits
+  useEffect(() => {
+    if (!dirtyRef.current) {
       const next = new Set(myAvailability);
       setDraftSet(next);
       draftRef.current = next;
     }
-  }, [myAvailability, dirty]);
+  }, [myAvailability]);
 
   useEffect(() => {
     if (!selectedSlot && bestTimeRanges.length > 0) {
@@ -100,46 +110,86 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     }
   }, [bestTimeRanges, dates, startHour, endHour, selectedSlot]);
 
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    };
-  }, []);
-
   const hours = useMemo(() => {
     const arr: number[] = [];
     for (let h = startHour; h < endHour; h++) arr.push(h);
     return arr;
   }, [startHour, endHour]);
 
+  const allSlots = useMemo(() => {
+    const arr: string[] = [];
+    for (const d of dates) {
+      for (const h of hours) arr.push(makeSlotKey(d, h));
+    }
+    return arr;
+  }, [dates, hours]);
+
+  const allSelected = allSlots.length > 0 && allSlots.every((sk) => draftSet.has(sk));
+
   const participantsById = useMemo(
     () => new Map(participants.map((p) => [p.id, p])),
     [participants]
   );
 
-  const persistNow = async (nextSet: Set<string>, showNudge = false) => {
+  const persistNow = async (nextSet: Set<string>, version: number, showNudge = false) => {
     if (!me) return;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     setSaving(true);
+    setSaveError('');
     try {
       await onSave(Array.from(nextSet));
-      setDirty(false);
-      if (showNudge) setSavedNudge(true);
+      // Only clear dirty if NO newer edits occurred while request was in flight
+      if (editVersionRef.current === version) {
+        dirtyRef.current = false;
+        setDirty(false);
+        if (showNudge) setSavedNudge(true);
+      } else {
+        // Queue a follow-up save for the latest local edits
+        const latestVer = editVersionRef.current;
+        const latestSet = new Set(draftRef.current);
+        saveTimerRef.current = setTimeout(() => {
+          void persistNow(latestSet, latestVer, showNudge);
+        }, 120);
+      }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : '保存失败，请点保存重试');
     } finally {
-      setSaving(false);
+      if (editVersionRef.current === version) {
+        setSaving(false);
+      }
     }
   };
 
   const scheduleAutoSave = (nextSet: Set<string>) => {
     if (!me) return;
+    const version = editVersionRef.current;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      void persistNow(nextSet, false);
-    }, 600);
+      void persistNow(nextSet, version, false);
+    }, 450);
   };
+
+  // Global pointerup & blur cleanly end any drag so painting NEVER gets stuck
+  useEffect(() => {
+    const endDrag = () => {
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      scheduleAutoSave(draftRef.current);
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    window.addEventListener('blur', endDrag);
+    return () => {
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+      window.removeEventListener('blur', endDrag);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.id]);
 
   const applySlotMutation = (slotKey: string, mode: 'add' | 'remove') => {
     const cur = draftRef.current;
@@ -148,12 +198,59 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     const next = new Set(cur);
     if (mode === 'add') next.add(slotKey);
     else next.delete(slotKey);
+    editVersionRef.current++;
     draftRef.current = next;
+    dirtyRef.current = true;
     setDraftSet(next);
     setDirty(true);
+    setSaveError('');
   };
 
-  const handleSlotClick = (slotKey: string) => {
+  // Clean unified pointer handling (NO mouse double-toggle!)
+  const handleCellPointerDown = (e: React.PointerEvent, slotKey: string) => {
+    lastPointerTypeRef.current = e.pointerType;
+    if (!me) {
+      if (e.pointerType === 'mouse') onRequireJoin();
+      return;
+    }
+
+    if (e.pointerType === 'mouse') {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      draggingRef.current = true;
+      dragModeRef.current = draftRef.current.has(slotKey) ? 'remove' : 'add';
+      applySlotMutation(slotKey, dragModeRef.current);
+      return;
+    }
+
+    // Touch / pen drag only when user explicitly toggled 连滑涂选
+    if (touchDragMode) {
+      e.preventDefault();
+      draggingRef.current = true;
+      dragModeRef.current = draftRef.current.has(slotKey) ? 'remove' : 'add';
+      applySlotMutation(slotKey, dragModeRef.current);
+    }
+  };
+
+  const handleCellPointerEnter = (e: React.PointerEvent, slotKey: string) => {
+    if (!draggingRef.current || e.pointerType !== 'mouse') return;
+    applySlotMutation(slotKey, dragModeRef.current);
+  };
+
+  const handleGridPointerMove = (e: React.PointerEvent) => {
+    if (!draggingRef.current || !touchDragMode || e.pointerType === 'mouse') return;
+    const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+    const slotKey = el?.closest('[data-slot]')?.getAttribute('data-slot');
+    if (slotKey) applySlotMutation(slotKey, dragModeRef.current);
+  };
+
+  const handleCellClick = (e: React.MouseEvent, slotKey: string) => {
+    // Ignore mouse clicks (already handled instantaneously on pointerdown)
+    // and ignore touch clicks while drag-painting handled pointerdown.
+    // detail === 0 means keyboard Enter/Space activation.
+    if (e.detail !== 0 && (lastPointerTypeRef.current === 'mouse' || touchDragMode)) {
+      return;
+    }
     if (!me) {
       onRequireJoin();
       return;
@@ -163,48 +260,55 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     scheduleAutoSave(draftRef.current);
   };
 
-  // Mouse drag support on desktop without trapping mobile touch scrolling
-  const handlePointerDown = (e: React.PointerEvent, slotKey: string) => {
-    if (e.pointerType !== 'mouse') return;
-    if (!me) {
-      onRequireJoin();
-      return;
-    }
-    e.preventDefault();
-    draggingRef.current = true;
-    dragModeRef.current = draftRef.current.has(slotKey) ? 'remove' : 'add';
-    applySlotMutation(slotKey, dragModeRef.current);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!draggingRef.current || e.pointerType !== 'mouse') return;
-    const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-    const slotKey = el?.closest('[data-slot]')?.getAttribute('data-slot');
-    if (slotKey) applySlotMutation(slotKey, dragModeRef.current);
-  };
-
-  const handlePointerUp = () => {
-    if (!draggingRef.current) return;
-    draggingRef.current = false;
-    scheduleAutoSave(draftRef.current);
-  };
-
   const handleToggleDay = (date: string) => {
     if (!me) {
       onRequireJoin();
       return;
     }
     const daySlots = hours.map((h) => makeSlotKey(date, h));
-    const allSelected = daySlots.every((sk) => draftRef.current.has(sk));
+    const dayAll = daySlots.every((sk) => draftRef.current.has(sk));
     const next = new Set(draftRef.current);
     for (const sk of daySlots) {
-      if (allSelected) next.delete(sk);
+      if (dayAll) next.delete(sk);
       else next.add(sk);
     }
+    editVersionRef.current++;
     draftRef.current = next;
+    dirtyRef.current = true;
     setDraftSet(next);
     setDirty(true);
     scheduleAutoSave(next);
+  };
+
+  const handleSelectAll = () => {
+    if (!me) {
+      onRequireJoin();
+      return;
+    }
+    setViewMode('paint');
+    const next = allSelected ? new Set<string>() : new Set(allSlots);
+    editVersionRef.current++;
+    const ver = editVersionRef.current;
+    draftRef.current = next;
+    dirtyRef.current = true;
+    setDraftSet(next);
+    setDirty(true);
+    void persistNow(next, ver, next.size > 0);
+  };
+
+  const handleClearAll = () => {
+    if (!me) {
+      onRequireJoin();
+      return;
+    }
+    const next = new Set<string>();
+    editVersionRef.current++;
+    const ver = editVersionRef.current;
+    draftRef.current = next;
+    dirtyRef.current = true;
+    setDraftSet(next);
+    setDirty(true);
+    void persistNow(next, ver, false);
   };
 
   const handleQuickDinner = () => {
@@ -214,20 +318,23 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     }
     setViewMode('paint');
     const dinnerHours = hours.filter((h) => h >= 18 && h < 21);
-    const targetHours = dinnerHours.length > 0 ? dinnerHours : hours.slice(-Math.min(3, hours.length));
+    const targetHours =
+      dinnerHours.length > 0 ? dinnerHours : hours.slice(-Math.min(3, hours.length));
     const next = new Set(draftRef.current);
     for (const d of dates) {
       for (const h of targetHours) {
         next.add(makeSlotKey(d, h));
       }
     }
+    editVersionRef.current++;
+    const ver = editVersionRef.current;
     draftRef.current = next;
+    dirtyRef.current = true;
     setDraftSet(next);
     setDirty(true);
-    void persistNow(next, true);
+    void persistNow(next, ver, true);
   };
 
-  // Detail card info
   const selectedIds = selectedSlot ? (availabilityBySlot[selectedSlot] ?? []) : [];
   const selectedPeople = selectedIds
     .map((id) => participantsById.get(id))
@@ -240,16 +347,14 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
 
   return (
     <div className="space-y-3.5">
-      {/* Compact toolbar: pill toggle + 1-tap dinner delight button */}
+      {/* Compact toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex p-0.5 rounded-full bg-[#E9EEE8]">
           <button
             type="button"
             onClick={() => setViewMode('heat')}
             className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
-              viewMode === 'heat'
-                ? 'bg-white text-[#182420] shadow-xs'
-                : 'text-[#5D6E68]'
+              viewMode === 'heat' ? 'bg-white text-[#182420] shadow-xs' : 'text-[#5D6E68]'
             }`}
           >
             热力图
@@ -258,36 +363,78 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
             type="button"
             onClick={() => setViewMode('paint')}
             className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer ${
-              viewMode === 'paint'
-                ? 'bg-white text-[#182420] shadow-xs'
-                : 'text-[#5D6E68]'
+              viewMode === 'paint' ? 'bg-white text-[#182420] shadow-xs' : 'text-[#5D6E68]'
             }`}
           >
             涂我的{draftSet.size > 0 ? ` (${draftSet.size})` : ''}
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleQuickDinner}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[#E9F0EC] text-[#1D3B34] hover:bg-[#DCE4DB] transition-colors cursor-pointer"
-        >
-          <AppIcon name="spark" active size={13} color="#1D3B34" />
-          <span>一键涂晚饭</span>
-        </button>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={handleSelectAll}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+              allSelected
+                ? 'bg-[#1D3B34] text-white'
+                : 'bg-[#E9F0EC] text-[#1D3B34] hover:bg-[#DCE4DB]'
+            }`}
+          >
+            <AppIcon name="check" size={12} color={allSelected ? '#FFFFFF' : '#1D3B34'} />
+            <span>{allSelected ? '已全选' : '全部有空'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleQuickDinner}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium bg-[#E9F0EC] text-[#1D3B34] hover:bg-[#DCE4DB] transition-colors cursor-pointer"
+          >
+            <AppIcon name="spark" active size={12} color="#1D3B34" />
+            <span>晚饭</span>
+          </button>
+          {viewMode === 'paint' && draftSet.size > 0 && (
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="px-2.5 py-1.5 rounded-full text-xs font-medium bg-white border border-[#E3E8E1] text-[#5D6E68] hover:text-[#9A3412] cursor-pointer"
+            >
+              清空
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Blind notice in heatmap mode */}
+      {/* Blind notice */}
       {viewMode === 'heat' && blindLocked && (
         <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-white border border-[#E3E8E1] text-xs text-[#5D6E68]">
           <AppIcon name="blind" active size={16} color="#1D3B34" className="shrink-0 mt-0.5" />
           <div className="leading-relaxed">
-            <span className="font-semibold text-[#182420]">盲投模式进行中</span>（已有 {submittedCount} 人提交）。先切到「涂我的」保存你的时间，立即解锁大家的热力图。
+            <span className="font-semibold text-[#182420]">盲投模式进行中</span>（已有{' '}
+            {submittedCount} 人提交）。先切到「涂我的」保存你的时间，立即解锁大家的热力图。
           </div>
         </div>
       )}
 
-      {/* Participant highlight pills (heatmap unlocked) */}
+      {/* Mobile optional drag-paint toggle in Paint mode */}
+      {viewMode === 'paint' && (
+        <div className="flex items-center justify-between gap-2 px-1 text-xs text-[#5D6E68]">
+          <span>
+            {touchDragMode ? '连滑模式已开：手指划过即可连选' : '点格子或点日期全选；电脑可直接拖涂'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setTouchDragMode((v) => !v)}
+            className={`sm:hidden shrink-0 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer ${
+              touchDragMode
+                ? 'bg-[#1D3B34] border-[#1D3B34] text-white'
+                : 'bg-white border-[#E3E8E1] text-[#5D6E68]'
+            }`}
+          >
+            {touchDragMode ? '退出连滑' : '连滑涂选'}
+          </button>
+        </div>
+      )}
+
+      {/* Participant highlight pills */}
       {viewMode === 'heat' && !blindLocked && participants.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {participants.map((p) => {
@@ -298,9 +445,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                 type="button"
                 onClick={() => setHighlightFriendId(active ? null : p.id)}
                 className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#1D3B34] text-white'
-                    : 'bg-white border border-[#E3E8E1] text-[#5D6E68]'
+                  active ? 'bg-[#1D3B34] text-white' : 'bg-white border border-[#E3E8E1] text-[#5D6E68]'
                 }`}
               >
                 {p.name}
@@ -311,20 +456,18 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
         </div>
       )}
 
-      {/* Elevated borderless time grid card with Fused Continuous Time Bars */}
+      {/* Elevated time grid card with Fused Continuous Time Bars & EXACT 39px pitch */}
       <div
         className="surface-card p-3.5 overflow-x-auto"
-        onPointerMove={viewMode === 'paint' ? handlePointerMove : undefined}
-        onPointerUp={viewMode === 'paint' ? handlePointerUp : undefined}
-        onPointerCancel={viewMode === 'paint' ? handlePointerUp : undefined}
-        onPointerLeave={viewMode === 'paint' ? handlePointerUp : undefined}
+        style={viewMode === 'paint' && touchDragMode ? { touchAction: 'none' } : undefined}
+        onPointerMove={viewMode === 'paint' ? handleGridPointerMove : undefined}
       >
         <div className="min-w-fit">
           {/* Date header */}
           <div className="grid gap-2 mb-2.5 items-center" style={gridColsStyle}>
             <span className="sticky left-0 z-10 bg-white" />
             {dates.map((d) => {
-              const allDay =
+              const dayAll =
                 hours.length > 0 && hours.every((h) => draftSet.has(makeSlotKey(d, h)));
               return (
                 <button
@@ -332,9 +475,9 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                   type="button"
                   onClick={() => viewMode === 'paint' && handleToggleDay(d)}
                   title={viewMode === 'paint' ? '点击全选/清空这一天' : undefined}
-                  className={`py-1 px-2 rounded-full text-center text-xs font-medium tabular-nums transition-colors ${
+                  className={`py-1 px-2 rounded-full text-center text-xs font-medium tabular-nums ${
                     viewMode === 'paint'
-                      ? allDay
+                      ? dayAll
                         ? 'bg-[#1D3B34] text-white cursor-pointer'
                         : 'hover:bg-[#F1F4F0] text-[#182420] cursor-pointer'
                       : 'text-[#182420]'
@@ -383,7 +526,6 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                     const fuseBot = mine && nextMine;
                     const rTop = fuseTop ? '2px' : '10px';
                     const rBot = fuseBot ? '2px' : '10px';
-
                     const hPx = idx === 0 ? 36 : fuseTop ? 39 : 36;
                     const mtPx = idx === 0 ? 0 : fuseTop ? 0 : 3;
 
@@ -393,15 +535,18 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                         type="button"
                         data-slot={sk}
                         aria-label={`${d} ${h}:00 ${mine ? '有空' : '未选'}`}
-                        onPointerDown={(e) => handlePointerDown(e, sk)}
-                        onClick={() => handleSlotClick(sk)}
-                        className="time-slot-cell w-full flex items-center justify-center text-xs tabular-nums font-medium cursor-pointer"
+                        onPointerDown={(e) => handleCellPointerDown(e, sk)}
+                        onPointerEnter={(e) => handleCellPointerEnter(e, sk)}
+                        onClick={(e) => handleCellClick(e, sk)}
+                        className="w-full flex items-center justify-center text-xs tabular-nums font-medium cursor-pointer select-none"
                         style={{
                           height: `${hPx}px`,
                           marginTop: `${mtPx}px`,
                           borderRadius: `${rTop} ${rTop} ${rBot} ${rBot}`,
                           backgroundColor: mine ? '#1D3B34' : 'rgba(29,59,52,0.04)',
                           color: mine ? '#FFFFFF' : 'transparent',
+                          // Instant 60fps feedback while painting (no sluggish fade lag!)
+                          transition: 'none',
                         }}
                       >
                         {mine && !prevMine ? `${h}:00 起` : ''}
@@ -409,7 +554,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                     );
                   }
 
-                  // Heatmap mode with fused equal-count bars & zero "0/1" clutter
+                  // Heatmap mode
                   const ids = availabilityBySlot[sk] ?? [];
                   const cnt = ids.length;
                   const prevCnt = prevSk !== null ? (availabilityBySlot[prevSk] ?? []).length : -1;
@@ -424,7 +569,6 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                     !blindLocked && highlightFriendId && !ids.includes(highlightFriendId)
                   );
                   const showLabel = cnt > 0 && (!fuseTop || isSelected);
-
                   const hPx = idx === 0 ? 36 : fuseTop ? 39 : 36;
                   const mtPx = idx === 0 ? 0 : fuseTop ? 0 : 3;
 
@@ -444,7 +588,13 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                         boxShadow: isSelected ? 'inset 0 0 0 1.5px rgba(29,59,52,0.55)' : 'none',
                       }}
                     >
-                      {blindLocked ? (cnt > 0 && !fuseTop ? '我' : '') : showLabel ? `${cnt}/${participants.length}` : ''}
+                      {blindLocked
+                        ? cnt > 0 && !fuseTop
+                          ? '我'
+                          : ''
+                        : showLabel
+                          ? `${cnt}/${participants.length}`
+                          : ''}
                     </button>
                   );
                 })}
@@ -454,19 +604,23 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
         </div>
       </div>
 
-      {/* Paint mode footer hint + explicit save */}
+      {/* Paint mode footer */}
       {viewMode === 'paint' && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-[#5D6E68] px-1">
-            <span>轻点单格或点日期全选；电脑端可按住连拖</span>
-            <span className="tabular-nums">{saving ? '保存中…' : dirty ? '待保存' : '已同步'}</span>
+          <div className="flex items-center justify-between text-xs px-1">
+            <span className={saveError ? 'text-[#9A3412]' : 'text-[#5D6E68]'}>
+              {saveError || `已选 ${draftSet.size} / ${allSlots.length} 个小时`}
+            </span>
+            <span className="tabular-nums text-[#5D6E68]">
+              {saving ? '保存中…' : dirty ? '待保存' : '已同步'}
+            </span>
           </div>
           <button
             type="button"
             disabled={saving}
             onClick={async () => {
               if (!me) return onRequireJoin();
-              await persistNow(draftRef.current, true);
+              await persistNow(draftRef.current, editVersionRef.current, true);
               setViewMode('heat');
             }}
             className="w-full h-11 rounded-full bg-[#1D3B34] text-white text-sm font-medium hover:bg-[#162E28] disabled:opacity-60 transition-colors cursor-pointer"
@@ -490,7 +644,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
         </div>
       )}
 
-      {/* Heatmap Detail Card + Top Practical Mealtime Ranges */}
+      {/* Heatmap Detail Card + Recommended Continuous Ranges */}
       {viewMode === 'heat' && !blindLocked && (
         <div className="space-y-3">
           {selectedSlot && (
@@ -524,7 +678,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
                     key={`${r.date}-${r.startHour}-${i}`}
                     type="button"
                     onClick={() => setSelectedSlot(makeSlotKey(r.date, r.startHour))}
-                    className="w-full px-3 py-2.5 rounded-[12px] bg-[#F1F4F0] hover:bg-[#E9EEE8] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                    className="w-full px-3 py-2.5 rounded-[12px] bg-[#F1F4F0] hover:bg-[#DCE4DB] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="text-xs font-semibold tabular-nums text-[#182420]">

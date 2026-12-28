@@ -18,6 +18,7 @@ interface OptionVotingPanelProps {
   meId: string | null;
   isHost: boolean;
   onVote: (optionId: string, voteType: VoteType) => Promise<void>;
+  onBulkLike: (enable: boolean) => Promise<void>;
   onAdd: (payload: {
     category: OptionCategory;
     title: string;
@@ -43,6 +44,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
   meId,
   isHost,
   onVote,
+  onBulkLike,
   onAdd,
   onDelete,
   onOpenWheel,
@@ -62,6 +64,9 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
   const isFood = category === 'food';
   const mySuperUsed = options.some((o) => o.myVote === 'super');
   const myVetoUsed = options.some((o) => o.myVote === 'veto');
+  const allLikedOrVoted =
+    options.length > 0 && options.every((o) => o.myVote !== null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const maxScore = Math.max(1, ...options.map((o) => o.score));
   const hasNoSpicyFriend = dietarySummary.tags.some((t) => t.tag.includes('不吃辣'));
 
@@ -176,12 +181,33 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
         </div>
       )}
 
-      {/* Subtle quota caption */}
-      <div className="flex items-center justify-between text-xs text-[#96A59F] px-1">
-        <span>可多选赞 · 超爱(×2分) · 匿名排雷</span>
-        <span className="tabular-nums shrink-0 ml-2">
+      {/* Subtle quota caption + one-tap 全选赞（我都行） */}
+      <div className="flex items-center justify-between gap-2 text-xs text-[#96A59F] px-1">
+        <span className="tabular-nums truncate">
           超爱 {mySuperUsed ? '0' : '1'}/1 · 排雷 {myVetoUsed ? '0' : '1'}/1
         </span>
+        {options.length > 0 && (
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={async () => {
+              if (!meId) return onRequireJoin();
+              setBulkBusy(true);
+              try {
+                await onBulkLike(!allLikedOrVoted);
+              } finally {
+                setBulkBusy(false);
+              }
+            }}
+            className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+              allLikedOrVoted
+                ? 'bg-[#1D3B34] text-white'
+                : 'bg-[#E9F0EC] text-[#1D3B34] hover:bg-[#DCE4DB]'
+            }`}
+          >
+            {allLikedOrVoted ? '已全选赞' : '全选赞（我都行）'}
+          </button>
+        )}
       </div>
 
       {/* Cards */}

@@ -150,6 +150,21 @@ export async function deleteOption(eventId: string, optionId: string): Promise<v
   );
 }
 
+export async function bulkLikeCategory(
+  eventId: string,
+  category: OptionCategory,
+  enable: boolean
+): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/events/${encodeURIComponent(eventId)}/votes/bulk-like`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(eventId),
+      body: JSON.stringify({ category, enable }),
+    }
+  );
+}
+
 export async function castVote(eventId: string, optionId: string, voteType: VoteType): Promise<void> {
   await requestJson<{ ok: boolean }>(`/api/events/${encodeURIComponent(eventId)}/votes`, {
     method: 'POST',

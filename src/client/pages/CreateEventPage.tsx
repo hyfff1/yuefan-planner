@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { ACTIVITY_PRESETS, FOOD_PRESETS, formatDateShort } from '../../shared/types.ts';
-import { createEvent, joinEvent } from '../api.ts';
+import { ACTIVITY_PRESETS, FOOD_PRESETS, formatDateShort, makeSlotKey } from '../../shared/types.ts';
+import { createEvent, joinEvent, saveAvailability } from '../api.ts';
 import { AppIcon } from '../components/Icons.tsx';
 import {
   getLastNickname,
@@ -113,6 +113,7 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [blindMode, setBlindMode] = useState(true);
   const [enableBudget, setEnableBudget] = useState(false);
+  const [hostAllAvailable, setHostAllAvailable] = useState(true);
   const [hostPin, setHostPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -174,14 +175,28 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
         activityPresets: selectedActivities,
       });
 
+      const allSlots: string[] = [];
+      for (const d of selectedDates) {
+        for (let h = startHour; h < endHour; h++) {
+          allSlots.push(makeSlotKey(d, h));
+        }
+      }
+
       const cleanHost = hostName.trim();
       if (cleanHost) {
         saveLastNickname(cleanHost);
         try {
           await joinEvent(res.id, cleanHost);
+          if (hostAllAvailable && allSlots.length > 0) {
+            await saveAvailability(res.id, allSlots);
+          }
         } catch {
-          // Non-fatal: host can still join inside the room
+          if (hostAllAvailable) {
+            try { localStorage.setItem(`yueyiju:autoAllAvail:${res.id}`, '1'); } catch { /* ignore */ }
+          }
         }
+      } else if (hostAllAvailable) {
+        try { localStorage.setItem(`yueyiju:autoAllAvail:${res.id}`, '1'); } catch { /* ignore */ }
       }
       saveRecentRoom({ id: res.id, title: title.trim(), role: 'host' });
       onCreated(res.id);
@@ -295,6 +310,15 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
               >
                 未来 5 天
               </button>
+              {selectedDates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDates([])}
+                  className="px-3 py-1 rounded-full text-xs font-medium bg-white border border-[#E3E8E1] text-[#5D6E68] hover:text-[#9A3412] transition-colors cursor-pointer"
+                >
+                  清空
+                </button>
+              )}
             </div>
 
             {/* True Mon–Sun aligned grid */}
@@ -376,16 +400,68 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
                 </select>
               </div>
             </div>
+
+            {/* Host default all-available toggle (ON by default) */}
+            <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[#E3E8E1]">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs font-semibold text-[#182420]">
+                  我本人默认以上时间全都有空
+                </div>
+                <p className="text-xs text-[#5D6E68]">
+                  建好自动帮你全选档期，进房间不用自己再涂一遍
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={hostAllAvailable}
+                onClick={() => setHostAllAvailable((v) => !v)}
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                  hostAllAvailable ? 'bg-[#1D3B34]' : 'bg-[#D4D4D8]'
+                }`}
+              >
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                    hostAllAvailable ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </section>
 
           {/* Food Presets */}
           <section className="surface-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <AppIcon name="food" size={16} color="#1D3B34" />
                 <h2 className="text-sm font-semibold text-[#182420]">吃什么预设</h2>
               </div>
-              <span className="text-xs text-[#96A59F]">朋友也可补充</span>
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allTitles = FOOD_PRESETS.map((p) => p.title);
+                    const hasAll = allTitles.every((t) => selectedFoods.includes(t));
+                    setSelectedFoods((prev) =>
+                      hasAll
+                        ? prev.filter((t) => !allTitles.includes(t))
+                        : Array.from(new Set([...prev, ...allTitles]))
+                    );
+                  }}
+                  className="font-medium text-[#1D3B34] hover:underline cursor-pointer"
+                >
+                  {FOOD_PRESETS.every((p) => selectedFoods.includes(p.title)) ? '取消全选' : '全选'}
+                </button>
+                {selectedFoods.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFoods([])}
+                    className="text-[#5D6E68] hover:text-[#9A3412] cursor-pointer"
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {FOOD_PRESETS.map((p) => {
@@ -441,16 +517,42 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
             </div>
           </section>
 
-          {/* Activity Presets (Cleanly collapsed to 8 + toggle) */}
+          {/* Activity Presets (Cleanly collapsed to 8 + toggle + Select All) */}
           <section className="surface-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <AppIcon name="activity" size={16} color="#1D3B34" />
                 <h2 className="text-sm font-semibold text-[#182420]">玩什么预设</h2>
               </div>
-              <span className="text-xs text-[#96A59F] tabular-nums">
-                已选 {selectedActivities.length} 项
-              </span>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-[#96A59F] tabular-nums">{selectedActivities.length} 项</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allTitles = ACTIVITY_PRESETS.map((p) => p.title);
+                    const hasAll = allTitles.every((t) => selectedActivities.includes(t));
+                    setSelectedActivities((prev) =>
+                      hasAll
+                        ? prev.filter((t) => !allTitles.includes(t))
+                        : Array.from(new Set([...prev, ...allTitles]))
+                    );
+                  }}
+                  className="font-medium text-[#1D3B34] hover:underline cursor-pointer"
+                >
+                  {ACTIVITY_PRESETS.every((p) => selectedActivities.includes(p.title))
+                    ? '取消全选'
+                    : '全选'}
+                </button>
+                {selectedActivities.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedActivities([])}
+                    className="text-[#5D6E68] hover:text-[#9A3412] cursor-pointer"
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {visibleActivities.map((p) => {
