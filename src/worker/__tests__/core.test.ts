@@ -13,7 +13,8 @@ import {
   rankOptions,
   summarizeDietaryAndBudget,
 } from '../scoring.ts';
-import type { ParticipantPublic } from '../../shared/types.ts';
+import type { ExpenseItem, ParticipantPublic } from '../../shared/types.ts';
+import { computeBillSplit, formatCents, parseYuanToCents } from '../../shared/billSplit.ts';
 
 const alice: ParticipantPublic = {
   id: 'p_alice',
@@ -249,5 +250,84 @@ describe('scoring and privacy invariants', () => {
     expect(ranges[0].startHour).toBe(18);
     expect(ranges[0].endHour).toBe(22);
     expect(ranges[0].count).toBe(4);
+  });
+});
+
+describe('billSplit calculator', () => {
+  it('parses yuan strings safely into integer cents and formats cleanly', () => {
+    expect(parseYuanToCents('128')).toBe(12800);
+    expect(parseYuanToCents('128.5')).toBe(12850);
+    expect(parseYuanToCents('¥99.99')).toBe(9999);
+    expect(parseYuanToCents('0')).toBeNull();
+    expect(parseYuanToCents('-10')).toBeNull();
+    expect(parseYuanToCents('12.345')).toBeNull();
+    expect(formatCents(12800)).toBe('¥128');
+    expect(formatCents(12850)).toBe('¥128.50');
+  });
+
+  it('conserves exact integer cents when splitting odd amounts (100 / 3)', () => {
+    const expenses: ExpenseItem[] = [
+      {
+        id: 'e1',
+        title: '火锅',
+        amountCents: 10000,
+        paidByParticipantId: alice.id,
+        paidByName: alice.name,
+        splitParticipantIds: [alice.id, bob.id, charlieUnSubmitted.id],
+        createdByParticipantId: alice.id,
+        createdAt: '2026-12-29T10:00:00Z',
+      },
+    ];
+    const res = computeBillSplit(expenses, [alice, bob, charlieUnSubmitted]);
+    expect(res.totalCents).toBe(10000);
+    const sumOwed = res.balances.reduce((acc, b) => acc + b.owedCents, 0);
+    const sumNet = res.balances.reduce((acc, b) => acc + b.netCents, 0);
+    expect(sumOwed).toBe(10000);
+    expect(sumNet).toBe(0);
+    expect(res.transfers).toHaveLength(2);
+    const sumTransfers = res.transfers.reduce((acc, t) => acc + t.amountCents, 0);
+    expect(sumTransfers).toBe(
+      res.balances.find((b) => b.participantId === alice.id)!.netCents
+    );
+  });
+
+  it('handles multi-payer expenses with partial-group exclusion and minimal transfers', () => {
+    const expenses: ExpenseItem[] = [
+      {
+        id: 'e1',
+        title: '晚餐',
+        amountCents: 30000,
+        paidByParticipantId: alice.id,
+        paidByName: alice.name,
+        splitParticipantIds: [alice.id, bob.id, charlieUnSubmitted.id], // 100 each
+        createdByParticipantId: alice.id,
+        createdAt: '2026-12-29T10:00:00Z',
+      },
+      {
+        id: 'e2',
+        title: '清吧酒水',
+        amountCents: 20000,
+        paidByParticipantId: bob.id,
+        paidByName: bob.name,
+        splitParticipantIds: [alice.id, bob.id], // Charlie didn't drink -> 100 each
+        createdByParticipantId: bob.id,
+        createdAt: '2026-12-29T11:00:00Z',
+      },
+    ];
+    const res = computeBillSplit(expenses, [alice, bob, charlieUnSubmitted]);
+    expect(res.totalCents).toBe(50000);
+    // Alice: paid 300, owed 200 -> net +100
+    // Bob: paid 200, owed 200 -> net 0
+    // Charlie: paid 0, owed 100 -> net -100
+    expect(res.transfers).toEqual([
+      {
+        key: 'p_charlie->p_alice:10000',
+        fromId: 'p_charlie',
+        fromName: 'Charlie',
+        toId: 'p_alice',
+        toName: 'Alice',
+        amountCents: 10000,
+      },
+    ]);
   });
 });

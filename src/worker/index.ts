@@ -6,6 +6,7 @@ import {
   type CommentItem,
   type EventRoomResponse,
   type EventStatus,
+  type ExpenseItem,
   type FinalizedPlan,
   type OptionCategory,
   type ParticipantPublic,
@@ -71,6 +72,17 @@ interface CommentRow {
   participant_id: string;
   author_name: string;
   content: string;
+  created_at: string;
+}
+
+interface ExpenseRow {
+  id: string;
+  event_id: string;
+  title: string;
+  amount_cents: number;
+  paid_by_participant_id: string;
+  split_participant_ids_json: string;
+  created_by_participant_id: string;
   created_at: string;
 }
 
@@ -226,6 +238,39 @@ const finalizeSchema = z.object({
   notes: z.string().trim().max(240).optional().default(''),
 });
 
+const updateEventSchema = z.object({
+  title: z.string().trim().min(1, '请填写聚会标题').max(60, '标题最多 60 字').optional(),
+  description: z.string().trim().max(240, '说明最多 240 字').optional(),
+  dates: z
+    .array(z.string().regex(dateRegex, '日期格式无效'))
+    .min(1, '请至少选择 1 个候选日期')
+    .max(14, '最多选择 14 个候选日期')
+    .optional(),
+  startHour: z.number().int().min(6).max(22).optional(),
+  endHour: z.number().int().min(7).max(24).optional(),
+  blindMode: z.boolean().optional(),
+  enableBudget: z.boolean().optional(),
+});
+
+const renameSchema = z.object({
+  name: z.string().trim().min(1, '请输入新的昵称').max(20, '昵称最多 20 字'),
+});
+
+const createExpenseSchema = z.object({
+  title: z.string().trim().min(1, '请输入项目名称').max(60, '项目名称最多 60 字'),
+  amountCents: z.number().int().min(1, '金额须大于 0').max(100_000_000, '金额过大'),
+  paidByParticipantId: z.string().min(1, '请选择付款人'),
+  splitParticipantIds: z
+    .array(z.string().min(1))
+    .min(1, '请至少选择 1 位分摊成员')
+    .max(100),
+});
+
+const settlementSchema = z.object({
+  transferKey: z.string().min(1).max(120),
+  settled: z.boolean(),
+});
+
 const app = new Hono<AppEnv>();
 
 app.onError((err, c) => {
@@ -312,32 +357,49 @@ app.get('/api/events/:id', async (c) => {
   const hostToken = c.req.header('x-host-token');
   const hostPin = c.req.header('x-host-pin');
 
-  const [isHost, participantRes, availabilityRes, optionsRes, votesRes, commentsRes] =
-    await Promise.all([
-      checkHostAuth(event, hostToken, hostPin),
-      c.env.DB.prepare('SELECT * FROM participants WHERE event_id = ? ORDER BY created_at ASC')
-        .bind(eventId)
-        .all<ParticipantRow>(),
-      c.env.DB.prepare('SELECT participant_id, slot_key FROM availability WHERE event_id = ?')
-        .bind(eventId)
-        .all<RawAvailabilityRow>(),
-      c.env.DB.prepare(
-        `SELECT id, category, title, price_per_person, link_url, note, created_by_participant_id, created_at
-         FROM options WHERE event_id = ? ORDER BY created_at ASC`
-      )
-        .bind(eventId)
-        .all<RawOptionRow>(),
-      c.env.DB.prepare(
-        'SELECT option_id, participant_id, category, vote_type FROM votes WHERE event_id = ?'
-      )
-        .bind(eventId)
-        .all<RawVoteRow>(),
-      c.env.DB.prepare(
-        'SELECT id, event_id, participant_id, author_name, content, created_at FROM comments WHERE event_id = ? ORDER BY created_at ASC'
-      )
-        .bind(eventId)
-        .all<CommentRow>(),
-    ]);
+  const [
+    isHost,
+    participantRes,
+    availabilityRes,
+    optionsRes,
+    votesRes,
+    commentsRes,
+    expensesRes,
+    settlementsRes,
+  ] = await Promise.all([
+    checkHostAuth(event, hostToken, hostPin),
+    c.env.DB.prepare('SELECT * FROM participants WHERE event_id = ? ORDER BY created_at ASC')
+      .bind(eventId)
+      .all<ParticipantRow>(),
+    c.env.DB.prepare('SELECT participant_id, slot_key FROM availability WHERE event_id = ?')
+      .bind(eventId)
+      .all<RawAvailabilityRow>(),
+    c.env.DB.prepare(
+      `SELECT id, category, title, price_per_person, link_url, note, created_by_participant_id, created_at
+       FROM options WHERE event_id = ? ORDER BY created_at ASC`
+    )
+      .bind(eventId)
+      .all<RawOptionRow>(),
+    c.env.DB.prepare(
+      'SELECT option_id, participant_id, category, vote_type FROM votes WHERE event_id = ?'
+    )
+      .bind(eventId)
+      .all<RawVoteRow>(),
+    c.env.DB.prepare(
+      'SELECT id, event_id, participant_id, author_name, content, created_at FROM comments WHERE event_id = ? ORDER BY created_at ASC'
+    )
+      .bind(eventId)
+      .all<CommentRow>(),
+    c.env.DB.prepare(
+      `SELECT id, event_id, title, amount_cents, paid_by_participant_id, split_participant_ids_json, created_by_participant_id, created_at
+       FROM expenses WHERE event_id = ? ORDER BY created_at ASC`
+    )
+      .bind(eventId)
+      .all<ExpenseRow>(),
+    c.env.DB.prepare('SELECT transfer_key FROM expense_settlements WHERE event_id = ?')
+      .bind(eventId)
+      .all<{ transfer_key: string }>(),
+  ]);
 
   let meRow: ParticipantRow | null = null;
   if (sessionToken) {
@@ -395,6 +457,19 @@ app.get('/api/events/:id', async (c) => {
     createdAt: r.created_at,
   }));
 
+  const expenses: ExpenseItem[] = expensesRes.results.map((r) => ({
+    id: r.id,
+    title: r.title,
+    amountCents: r.amount_cents,
+    paidByParticipantId: r.paid_by_participant_id,
+    paidByName: participantsById.get(r.paid_by_participant_id)?.name ?? '已移除成员',
+    splitParticipantIds: safeJsonParse<string[]>(r.split_participant_ids_json, []),
+    createdByParticipantId: r.created_by_participant_id,
+    createdAt: r.created_at,
+  }));
+
+  const settledTransferKeys = settlementsRes.results.map((r) => r.transfer_key);
+
   const payload: EventRoomResponse = {
     event: {
       id: event.id,
@@ -424,6 +499,8 @@ app.get('/api/events/:id', async (c) => {
     activityOptions: masked.activityOptions,
     dietarySummary,
     comments,
+    expenses,
+    settledTransferKeys,
   };
 
   return c.json(payload);
@@ -574,6 +651,10 @@ app.put('/api/events/:id/me/availability', async (c) => {
     const h = Number(hStr);
     return allowedDates.has(d) && Number.isInteger(h) && h >= event.start_hour && h < event.end_hour;
   });
+
+  if (validSlots.length === 0) {
+    return c.json({ error: '请至少选择 1 个有空时段' }, 400);
+  }
 
   const now = new Date().toISOString();
   const stmts: D1PreparedStatement[] = [
@@ -919,6 +1000,302 @@ app.post('/api/events/:id/reopen', async (c) => {
   )
     .bind(now, eventId)
     .run();
+
+  return c.json({ ok: true });
+});
+
+// Edit event settings (host only)
+app.patch('/api/events/:id', async (c) => {
+  const eventId = c.req.param('id');
+  const event = await c.env.DB.prepare('SELECT * FROM events WHERE id = ?')
+    .bind(eventId)
+    .first<EventRow>();
+  if (!event) return c.json({ error: '未找到该聚会局' }, 404);
+
+  const isHost = await checkHostAuth(event, c.req.header('x-host-token'), c.req.header('x-host-pin'));
+  if (!isHost) return c.json({ error: '需要发起人权限才能修改房间信息' }, 403);
+
+  const raw = await c.req.json().catch(() => null);
+  const parsed = updateEventSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? '参数有误' }, 400);
+  }
+
+  const nextTitle = parsed.data.title ?? event.title;
+  const nextDescription = parsed.data.description ?? event.description;
+  const existingDates = safeJsonParse<string[]>(event.dates_json, []);
+  const nextDates = parsed.data.dates
+    ? Array.from(new Set(parsed.data.dates)).sort()
+    : existingDates;
+  const nextStartHour = parsed.data.startHour ?? event.start_hour;
+  const nextEndHour = parsed.data.endHour ?? event.end_hour;
+  const nextBlindMode =
+    parsed.data.blindMode !== undefined ? (parsed.data.blindMode ? 1 : 0) : event.blind_mode;
+  const nextEnableBudget =
+    parsed.data.enableBudget !== undefined
+      ? parsed.data.enableBudget
+        ? 1
+        : 0
+      : event.enable_budget;
+
+  if (nextDates.length === 0) {
+    return c.json({ error: '请至少保留 1 个候选日期' }, 400);
+  }
+  if (nextEndHour <= nextStartHour) {
+    return c.json({ error: '结束时间必须晚于开始时间' }, 400);
+  }
+
+  const allowedDates = new Set(nextDates);
+  const now = new Date().toISOString();
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare(
+      `UPDATE events
+       SET title = ?, description = ?, dates_json = ?, start_hour = ?, end_hour = ?, blind_mode = ?, enable_budget = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(
+      nextTitle,
+      nextDescription,
+      JSON.stringify(nextDates),
+      nextStartHour,
+      nextEndHour,
+      nextBlindMode,
+      nextEnableBudget,
+      now,
+      eventId
+    ),
+  ];
+
+  // Clean up any availability slots that fall outside the updated dates/hours
+  const availRes = await c.env.DB.prepare(
+    'SELECT DISTINCT slot_key FROM availability WHERE event_id = ?'
+  )
+    .bind(eventId)
+    .all<{ slot_key: string }>();
+
+  for (const row of availRes.results) {
+    const [d, hStr] = row.slot_key.split('T');
+    const h = Number(hStr);
+    if (!allowedDates.has(d) || !Number.isInteger(h) || h < nextStartHour || h >= nextEndHour) {
+      stmts.push(
+        c.env.DB.prepare('DELETE FROM availability WHERE event_id = ? AND slot_key = ?').bind(
+          eventId,
+          row.slot_key
+        )
+      );
+    }
+  }
+
+  await c.env.DB.batch(stmts);
+  return c.json({ ok: true });
+});
+
+// Remove participant (host only, safe with expenses)
+app.delete('/api/events/:id/participants/:participantId', async (c) => {
+  const eventId = c.req.param('id');
+  const participantId = c.req.param('participantId');
+  const event = await c.env.DB.prepare('SELECT * FROM events WHERE id = ?')
+    .bind(eventId)
+    .first<EventRow>();
+  if (!event) return c.json({ error: '未找到该聚会局' }, 404);
+
+  const isHost = await checkHostAuth(event, c.req.header('x-host-token'), c.req.header('x-host-pin'));
+  if (!isHost) return c.json({ error: '需要发起人权限才能移除成员' }, 403);
+
+  const target = await c.env.DB.prepare(
+    'SELECT id FROM participants WHERE id = ? AND event_id = ?'
+  )
+    .bind(participantId, eventId)
+    .first<{ id: string }>();
+  if (!target) return c.json({ error: '成员不存在' }, 404);
+
+  const expenseRes = await c.env.DB.prepare(
+    'SELECT id, paid_by_participant_id, split_participant_ids_json FROM expenses WHERE event_id = ?'
+  )
+    .bind(eventId)
+    .all<Pick<ExpenseRow, 'id' | 'paid_by_participant_id' | 'split_participant_ids_json'>>();
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const exp of expenseRes.results) {
+    if (exp.paid_by_participant_id === participantId) {
+      return c.json({ error: '该成员名下有垫付账单，请先删除对应账单后再移除' }, 400);
+    }
+    const splitIds = safeJsonParse<string[]>(exp.split_participant_ids_json, []);
+    if (splitIds.includes(participantId)) {
+      const nextSplit = splitIds.filter((id) => id !== participantId);
+      if (nextSplit.length === 0) {
+        return c.json({ error: '该成员是某笔账单的唯一分摊人，请先删除对应账单后再移除' }, 400);
+      }
+      stmts.push(
+        c.env.DB.prepare('UPDATE expenses SET split_participant_ids_json = ? WHERE id = ?').bind(
+          JSON.stringify(nextSplit),
+          exp.id
+        )
+      );
+    }
+  }
+
+  stmts.push(
+    c.env.DB.prepare('DELETE FROM participants WHERE id = ? AND event_id = ?').bind(
+      participantId,
+      eventId
+    )
+  );
+  await c.env.DB.batch(stmts);
+  return c.json({ ok: true });
+});
+
+// Rename current participant in-place
+app.patch('/api/events/:id/me/name', async (c) => {
+  const eventId = c.req.param('id');
+  const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
+  if (!me) return c.json({ error: '请先输入昵称加入聚会' }, 401);
+
+  const raw = await c.req.json().catch(() => null);
+  const parsed = renameSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? '昵称格式有误' }, 400);
+  }
+
+  const newName = parsed.data.name;
+  if (newName === me.name) {
+    return c.json({ ok: true, name: newName });
+  }
+
+  const conflict = await c.env.DB.prepare(
+    'SELECT id FROM participants WHERE event_id = ? AND name = ? AND id != ?'
+  )
+    .bind(eventId, newName, me.id)
+    .first<{ id: string }>();
+  if (conflict) {
+    return c.json({ error: '这个昵称已被别人使用了，换一个吧' }, 409);
+  }
+
+  const now = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE participants SET name = ?, updated_at = ? WHERE id = ?').bind(
+      newName,
+      now,
+      me.id
+    ),
+    c.env.DB.prepare(
+      'UPDATE comments SET author_name = ? WHERE event_id = ? AND participant_id = ?'
+    ).bind(newName, eventId, me.id),
+  ]);
+
+  return c.json({ ok: true, name: newName });
+});
+
+// Add AA expense (any joined participant)
+app.post('/api/events/:id/expenses', async (c) => {
+  const eventId = c.req.param('id');
+  const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
+  if (!me) return c.json({ error: '请先输入昵称加入后再记账' }, 401);
+
+  const raw = await c.req.json().catch(() => null);
+  const parsed = createExpenseSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? '账单信息有误' }, 400);
+  }
+
+  const uniqueSplits = Array.from(new Set(parsed.data.splitParticipantIds));
+  const participantRes = await c.env.DB.prepare(
+    'SELECT id FROM participants WHERE event_id = ?'
+  )
+    .bind(eventId)
+    .all<{ id: string }>();
+  const validIds = new Set(participantRes.results.map((r) => r.id));
+
+  if (!validIds.has(parsed.data.paidByParticipantId)) {
+    return c.json({ error: '付款人不存在' }, 400);
+  }
+  const filteredSplits = uniqueSplits.filter((id) => validIds.has(id));
+  if (filteredSplits.length === 0) {
+    return c.json({ error: '请至少选择 1 位分摊成员' }, 400);
+  }
+
+  const expenseId = generateShortId(10);
+  const now = new Date().toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO expenses (id, event_id, title, amount_cents, paid_by_participant_id, split_participant_ids_json, created_by_participant_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      expenseId,
+      eventId,
+      parsed.data.title,
+      parsed.data.amountCents,
+      parsed.data.paidByParticipantId,
+      JSON.stringify(filteredSplits),
+      me.id,
+      now
+    )
+    .run();
+
+  return c.json({ id: expenseId }, 201);
+});
+
+// Delete AA expense (creator or host)
+app.delete('/api/events/:id/expenses/:expenseId', async (c) => {
+  const eventId = c.req.param('id');
+  const expenseId = c.req.param('expenseId');
+  const event = await c.env.DB.prepare('SELECT * FROM events WHERE id = ?')
+    .bind(eventId)
+    .first<EventRow>();
+  if (!event) return c.json({ error: '未找到该聚会局' }, 404);
+
+  const expense = await c.env.DB.prepare(
+    'SELECT id, created_by_participant_id FROM expenses WHERE id = ? AND event_id = ?'
+  )
+    .bind(expenseId, eventId)
+    .first<{ id: string; created_by_participant_id: string }>();
+  if (!expense) return c.json({ error: '账单记录不存在' }, 404);
+
+  const isHost = await checkHostAuth(event, c.req.header('x-host-token'), c.req.header('x-host-pin'));
+  const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
+
+  if (!isHost && (!me || expense.created_by_participant_id !== me.id)) {
+    return c.json({ error: '只有记账人本人或发起人可删除' }, 403);
+  }
+
+  await c.env.DB.prepare('DELETE FROM expenses WHERE id = ? AND event_id = ?')
+    .bind(expenseId, eventId)
+    .run();
+  return c.json({ ok: true });
+});
+
+// Toggle transfer settled status
+app.post('/api/events/:id/expenses/settlement', async (c) => {
+  const eventId = c.req.param('id');
+  const event = await c.env.DB.prepare('SELECT * FROM events WHERE id = ?')
+    .bind(eventId)
+    .first<EventRow>();
+  if (!event) return c.json({ error: '未找到该聚会局' }, 404);
+
+  const isHost = await checkHostAuth(event, c.req.header('x-host-token'), c.req.header('x-host-pin'));
+  const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
+  if (!isHost && !me) {
+    return c.json({ error: '请先输入昵称加入后再标记结清' }, 401);
+  }
+
+  const raw = await c.req.json().catch(() => null);
+  const parsed = settlementSchema.safeParse(raw);
+  if (!parsed.success) {
+    return c.json({ error: '参数有误' }, 400);
+  }
+
+  if (parsed.data.settled) {
+    await c.env.DB.prepare(
+      'INSERT OR REPLACE INTO expense_settlements (event_id, transfer_key, settled_at) VALUES (?, ?, ?)'
+    )
+      .bind(eventId, parsed.data.transferKey, new Date().toISOString())
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      'DELETE FROM expense_settlements WHERE event_id = ? AND transfer_key = ?'
+    )
+      .bind(eventId, parsed.data.transferKey)
+      .run();
+  }
 
   return c.json({ ok: true });
 });

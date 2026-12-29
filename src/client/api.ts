@@ -5,6 +5,7 @@ import type {
   FinalizedPlan,
   JoinEventResponse,
   OptionCategory,
+  UpdateEventPayload,
   VoteType,
 } from '../shared/types.ts';
 
@@ -210,6 +211,76 @@ export async function reopenEvent(eventId: string): Promise<void> {
     method: 'POST',
     headers: buildAuthHeaders(eventId),
   });
+}
+
+export async function updateEvent(eventId: string, payload: UpdateEventPayload): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/events/${encodeURIComponent(eventId)}`, {
+    method: 'PATCH',
+    headers: buildAuthHeaders(eventId),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteParticipant(eventId: string, participantId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/events/${encodeURIComponent(eventId)}/participants/${encodeURIComponent(participantId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(eventId),
+    }
+  );
+}
+
+export async function renameMe(eventId: string, name: string): Promise<{ name: string }> {
+  return requestJson<{ ok: boolean; name: string }>(
+    `/api/events/${encodeURIComponent(eventId)}/me/name`,
+    {
+      method: 'PATCH',
+      headers: buildAuthHeaders(eventId),
+      body: JSON.stringify({ name }),
+    }
+  );
+}
+
+export async function addExpense(
+  eventId: string,
+  payload: {
+    title: string;
+    amountCents: number;
+    paidByParticipantId: string;
+    splitParticipantIds: string[];
+  }
+): Promise<{ id: string }> {
+  return requestJson<{ id: string }>(`/api/events/${encodeURIComponent(eventId)}/expenses`, {
+    method: 'POST',
+    headers: buildAuthHeaders(eventId),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteExpense(eventId: string, expenseId: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/events/${encodeURIComponent(eventId)}/expenses/${encodeURIComponent(expenseId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(eventId),
+    }
+  );
+}
+
+export async function toggleExpenseSettlement(
+  eventId: string,
+  transferKey: string,
+  settled: boolean
+): Promise<void> {
+  await requestJson<{ ok: boolean }>(
+    `/api/events/${encodeURIComponent(eventId)}/expenses/settlement`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(eventId),
+      body: JSON.stringify({ transferKey, settled }),
+    }
+  );
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

@@ -131,11 +131,15 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     [participants]
   );
 
-  const persistNow = async (nextSet: Set<string>, version: number, showNudge = false) => {
-    if (!me) return;
+  const persistNow = async (nextSet: Set<string>, version: number, showNudge = false): Promise<boolean> => {
+    if (!me) return false;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
+    }
+    if (nextSet.size === 0) {
+      setSaveError('请至少选择 1 个有空时段');
+      return false;
     }
     setSaving(true);
     setSaveError('');
@@ -150,12 +154,16 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
         // Queue a follow-up save for the latest local edits
         const latestVer = editVersionRef.current;
         const latestSet = new Set(draftRef.current);
-        saveTimerRef.current = setTimeout(() => {
-          void persistNow(latestSet, latestVer, showNudge);
-        }, 120);
+        if (latestSet.size > 0) {
+          saveTimerRef.current = setTimeout(() => {
+            void persistNow(latestSet, latestVer, showNudge);
+          }, 120);
+        }
       }
+      return true;
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : '保存失败，请点保存重试');
+      return false;
     } finally {
       if (editVersionRef.current === version) {
         setSaving(false);
@@ -165,6 +173,14 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
 
   const scheduleAutoSave = (nextSet: Set<string>) => {
     if (!me) return;
+    if (nextSet.size === 0) {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      setSaveError('请至少选择 1 个有空时段');
+      return;
+    }
     const version = editVersionRef.current;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
@@ -301,14 +317,17 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
       onRequireJoin();
       return;
     }
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     const next = new Set<string>();
     editVersionRef.current++;
-    const ver = editVersionRef.current;
     draftRef.current = next;
     dirtyRef.current = true;
     setDraftSet(next);
     setDirty(true);
-    void persistNow(next, ver, false);
+    setSaveError('已清空当前勾选，请至少选择 1 个有空时段后再保存');
   };
 
   const handleQuickDinner = () => {
@@ -620,8 +639,8 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
             disabled={saving}
             onClick={async () => {
               if (!me) return onRequireJoin();
-              await persistNow(draftRef.current, editVersionRef.current, true);
-              setViewMode('heat');
+              const ok = await persistNow(draftRef.current, editVersionRef.current, true);
+              if (ok) setViewMode('heat');
             }}
             className="w-full h-11 rounded-full bg-[#1D3B34] text-white text-sm font-medium hover:bg-[#162E28] disabled:opacity-60 transition-colors cursor-pointer"
           >

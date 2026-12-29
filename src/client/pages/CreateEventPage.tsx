@@ -5,8 +5,10 @@ import { AppIcon } from '../components/Icons.tsx';
 import {
   getLastNickname,
   getRecentRooms,
+  removeRecentRoom,
   saveLastNickname,
   saveRecentRoom,
+  type RecentRoom,
 } from '../utils/recentRooms.ts';
 
 interface CreateEventPageProps {
@@ -90,7 +92,8 @@ function getWeekendDates(offsetWeeks: 0 | 1): string[] {
 
 export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) => {
   const calendar = useMemo(() => buildAlignedCalendar(3), []);
-  const recentRooms = useMemo(() => getRecentRooms(), []);
+  const [recentRooms, setRecentRooms] = useState<RecentRoom[]>(() => getRecentRooms());
+  const [dateHint, setDateHint] = useState('');
 
   const [title, setTitle] = useState('');
   const [hostName, setHostName] = useState(() => getLastNickname());
@@ -119,9 +122,18 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
   const [error, setError] = useState('');
 
   const toggleDate = (iso: string) => {
-    setSelectedDates((prev) =>
-      prev.includes(iso) ? prev.filter((x) => x !== iso) : [...prev, iso].sort()
-    );
+    setSelectedDates((prev) => {
+      if (prev.includes(iso)) {
+        if (prev.length <= 1) {
+          setDateHint('至少保留 1 个候选日期');
+          setTimeout(() => setDateHint(''), 2000);
+          return prev;
+        }
+        return prev.filter((x) => x !== iso);
+      }
+      setDateHint('');
+      return [...prev, iso].sort();
+    });
   };
 
   const toggleItem = (setList: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
@@ -298,14 +310,8 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
               >
                 未来 5 天
               </button>
-              {selectedDates.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedDates([])}
-                  className="px-3 py-1 rounded-full text-xs font-medium bg-white border border-[#E3E8E1] text-[#5D6E68] hover:text-[#9A3412] transition-colors cursor-pointer"
-                >
-                  清空
-                </button>
+              {dateHint && (
+                <span className="text-xs text-[#9A3412] self-center ml-1">{dateHint}</span>
               )}
             </div>
 
@@ -425,6 +431,7 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
                 <h2 className="text-sm font-semibold text-[#182420]">吃什么预设</h2>
               </div>
               <div className="flex items-center gap-2 text-xs">
+                <span className="text-[#96A59F] tabular-nums">{selectedFoods.length} 项</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -748,22 +755,38 @@ export const CreateEventPage: React.FC<CreateEventPageProps> = ({ onCreated }) =
             <div className="text-xs font-semibold text-[#5D6E68]">我最近的局</div>
             <div className="divide-y divide-[#E3E8E1]">
               {recentRooms.map((r) => (
-                <button
+                <div
                   key={r.id}
-                  type="button"
-                  onClick={() => onCreated(r.id, false)}
-                  className="w-full py-2.5 flex items-center justify-between gap-2 text-left hover:opacity-75 transition-opacity cursor-pointer"
+                  className="py-2 flex items-center justify-between gap-2"
                 >
-                  <div className="min-w-0 flex items-center gap-2">
-                    <span className="text-sm font-medium text-[#182420] truncate">{r.title}</span>
-                    {r.role === 'host' && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#E9EEE8] text-[11px] text-[#5D6E68] shrink-0">
-                        发起
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-xs text-[#96A59F] shrink-0">进入 →</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onCreated(r.id, false)}
+                    className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left hover:opacity-75 transition-opacity cursor-pointer"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="text-sm font-medium text-[#182420] truncate">{r.title}</span>
+                      {r.role === 'host' && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#E9EEE8] text-[11px] text-[#5D6E68] shrink-0">
+                          发起
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-[#96A59F] shrink-0">进入 →</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="移除记录"
+                    title="移除记录"
+                    onClick={() => {
+                      removeRecentRoom(r.id);
+                      setRecentRooms((prev) => prev.filter((item) => item.id !== r.id));
+                    }}
+                    className="w-6 h-6 rounded-full text-[#96A59F] hover:text-[#9A3412] hover:bg-[#9A3412]/8 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <AppIcon name="close" size={12} />
+                  </button>
+                </div>
               ))}
             </div>
           </section>

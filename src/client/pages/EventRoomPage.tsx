@@ -9,6 +9,7 @@ import {
 } from '../../shared/types.ts';
 import {
   addComment,
+  addExpense,
   addOption,
   ApiError,
   bulkLikeCategory,
@@ -16,12 +17,17 @@ import {
   clearStoredSessionToken,
   copyToClipboard,
   deleteComment,
+  deleteExpense,
   deleteOption,
+  deleteParticipant,
   fetchEventRoom,
   finalizeEvent,
   joinEvent,
+  renameMe,
   reopenEvent,
   saveAvailability,
+  toggleExpenseSettlement,
+  updateEvent,
   updateProfile,
   verifyHostPin,
 } from '../api.ts';
@@ -32,7 +38,7 @@ import {
   generateInvitationPoster,
   generateShareInviteCard,
 } from '../utils/posterCanvas.ts';
-import { saveLastNickname, saveRecentRoom } from '../utils/recentRooms.ts';
+import { removeRecentRoom, saveLastNickname, saveRecentRoom } from '../utils/recentRooms.ts';
 import { AppIcon } from '../components/Icons.tsx';
 import { AvatarStack } from '../components/MorandiAvatars.tsx';
 import { TimeGrid } from '../components/TimeGrid.tsx';
@@ -40,13 +46,33 @@ import { OptionVotingPanel } from '../components/OptionVotingPanel.tsx';
 import { DecisionWheelModal } from '../components/DecisionWheelModal.tsx';
 import { ProfileCommentsPanel } from '../components/ProfileCommentsPanel.tsx';
 import { FinalizeAndPosterModal } from '../components/FinalizeAndPosterModal.tsx';
+import { ResultsPanel } from '../components/ResultsPanel.tsx';
+import { BillSplitPanel } from '../components/BillSplitPanel.tsx';
 
 interface EventRoomPageProps {
   eventId: string;
   onNavigateHome: () => void;
 }
 
-type RoomTab = 'time' | 'food' | 'activity' | 'profile';
+type RoomTab = 'time' | 'food' | 'activity' | 'results' | 'profile' | 'bill';
+
+function toIsoDateLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function buildEditDateChoices(existingDates: string[]): string[] {
+  const set = new Set<string>(existingDates);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  for (let i = 0; i < 21; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() + i);
+    set.add(toIsoDateLocal(d));
+  }
+  return Array.from(set).sort();
+}
 
 export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigateHome }) => {
   const [room, setRoom] = useState<EventRoomResponse | null>(null);
@@ -70,12 +96,27 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     option: RankedOption;
   } | null>(null);
 
-  // Join form
+  // Join form & inline rename
   const [joinName, setJoinName] = useState('');
   const [joinPin, setJoinPin] = useState('');
   const [joinNeedsPin, setJoinNeedsPin] = useState(false);
   const [joinError, setJoinError] = useState('');
   const [joining, setJoining] = useState(false);
+  const [renameInput, setRenameInput] = useState('');
+  const [renameError, setRenameError] = useState('');
+  const [renaming, setRenaming] = useState(false);
+
+  // Host Edit Event Modal
+  const [showEditEvent, setShowEditEvent] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editDates, setEditDates] = useState<string[]>([]);
+  const [editStartHour, setEditStartHour] = useState(11);
+  const [editEndHour, setEditEndHour] = useState(23);
+  const [editBlindMode, setEditBlindMode] = useState(true);
+  const [editEnableBudget, setEditEnableBudget] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const shareUrl = `${window.location.origin}/e/${eventId}`;
 
@@ -97,6 +138,9 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
           role: data.isHost ? 'host' : 'guest',
         });
       } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          removeRecentRoom(eventId);
+        }
         setError(err instanceof Error ? err.message : '加载失败');
       } finally {
         if (showSpinner) setLoading(false);
@@ -293,8 +337,22 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
       id: 'activity',
       label: `玩什么${room.activityOptions.length > 0 ? ` ${room.activityOptions.length}` : ''}`,
     },
+    { id: 'results', label: '结果' },
     { id: 'profile', label: `备注${room.comments.length > 0 ? ` ${room.comments.length}` : ''}` },
+    { id: 'bill', label: `账单${room.expenses.length > 0 ? ` ${room.expenses.length}` : ''}` },
   ];
+
+  const openEditEventModal = () => {
+    setEditTitle(room.event.title);
+    setEditDescription(room.event.description);
+    setEditDates([...room.event.dates]);
+    setEditStartHour(room.event.startHour);
+    setEditEndHour(room.event.endHour);
+    setEditBlindMode(room.event.blindMode);
+    setEditEnableBudget(room.event.enableBudget);
+    setEditError('');
+    setShowEditEvent(true);
+  };
 
   // Optimistic voting supporting 2 super + 2 veto per category
   const handleVote = async (optionId: string, voteType: VoteType) => {
@@ -609,7 +667,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
         </div>
 
         {/* Minimal Underline Navigation (no heavy nested boxes!) */}
-        <nav className="px-5 pt-3.5 flex items-center gap-5 border-b border-[#E3E8E1] overflow-x-auto no-scrollbar">
+        <nav className="px-4 pt-3.5 flex items-center gap-4 border-b border-[#E3E8E1] overflow-x-auto no-scrollbar">
           {tabs.map((t) => {
             const active = tab === t.id;
             return (
@@ -709,6 +767,26 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
             />
           )}
 
+          {tab === 'results' && (
+            <ResultsPanel
+              room={room}
+              shareUrl={shareUrl}
+              onOpenFinalize={() => setFinalizeModalMode('finalize')}
+              onOpenEditEvent={openEditEventModal}
+              onDeleteParticipant={async (pid) => {
+                await deleteParticipant(eventId, pid);
+                await loadRoom(false);
+                flashToast('已移除成员');
+              }}
+              onUnlockHostWithPin={async (pin) => {
+                await verifyHostPin(eventId, pin);
+                await loadRoom(false);
+                flashToast('已解锁发起人完整视图');
+              }}
+              onFlashToast={flashToast}
+            />
+          )}
+
           {tab === 'profile' && (
             <ProfileCommentsPanel
               me={room.me}
@@ -729,6 +807,26 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                 await loadRoom(false);
               }}
               onRequireJoin={() => setShowJoin(true)}
+            />
+          )}
+
+          {tab === 'bill' && (
+            <BillSplitPanel
+              room={room}
+              onAddExpense={async (payload) => {
+                await addExpense(eventId, payload);
+                await loadRoom(false);
+              }}
+              onDeleteExpense={async (expId) => {
+                await deleteExpense(eventId, expId);
+                await loadRoom(false);
+              }}
+              onToggleSettlement={async (transferKey, settled) => {
+                await toggleExpenseSettlement(eventId, transferKey, settled);
+                await loadRoom(false);
+              }}
+              onRequireJoin={() => setShowJoin(true)}
+              onFlashToast={flashToast}
             />
           )}
         </main>
@@ -813,6 +911,49 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
               {joinError && <p className="text-xs text-[#9A3412]">{joinError}</p>}
             </div>
 
+            {room.me && (
+              <div className="p-3 rounded-[14px] bg-[#F4F6F3] space-y-2">
+                <div className="text-xs font-medium text-[#182420]">
+                  当前身份：{room.me.name}（原地改名不丢记录）
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={renameInput}
+                    onChange={(e) => {
+                      setRenameInput(e.target.value);
+                      setRenameError('');
+                    }}
+                    maxLength={20}
+                    placeholder="输入新昵称"
+                    className="flex-1 h-9 px-3 rounded-[10px] bg-white border border-[#E3E8E1] text-sm text-[#182420] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={renaming || !renameInput.trim()}
+                    onClick={async () => {
+                      setRenaming(true);
+                      setRenameError('');
+                      try {
+                        const res = await renameMe(eventId, renameInput.trim());
+                        saveLastNickname(res.name);
+                        setRenameInput('');
+                        await loadRoom(false);
+                        flashToast(`已改名为「${res.name}」`);
+                      } catch (err) {
+                        setRenameError(err instanceof Error ? err.message : '改名失败');
+                      } finally {
+                        setRenaming(false);
+                      }
+                    }}
+                    className="px-3.5 h-9 rounded-full bg-[#1D3B34] text-white text-xs font-medium disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    {renaming ? '修改中…' : '改名'}
+                  </button>
+                </div>
+                {renameError && <p className="text-xs text-[#9A3412]">{renameError}</p>}
+              </div>
+            )}
+
             <div className="flex gap-2">
               {room.me && (
                 <button
@@ -835,6 +976,206 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                 {joining ? '进入中…' : '确认进入'}
               </button>
             </div>
+          </form>
+        </div>
+      )}
+
+      {/* Host Edit Event Modal */}
+      {showEditEvent && (
+        <div
+          className="modal-backdrop fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowEditEvent(false)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!editTitle.trim()) {
+                setEditError('请填写聚会标题');
+                return;
+              }
+              if (editDates.length === 0) {
+                setEditError('请至少保留 1 个候选日期');
+                return;
+              }
+              if (editEndHour <= editStartHour) {
+                setEditError('结束时间需要晚于开始时间');
+                return;
+              }
+              setSavingEdit(true);
+              setEditError('');
+              try {
+                await updateEvent(eventId, {
+                  title: editTitle.trim(),
+                  description: editDescription.trim(),
+                  dates: editDates,
+                  startHour: editStartHour,
+                  endHour: editEndHour,
+                  blindMode: editBlindMode,
+                  enableBudget: editEnableBudget,
+                });
+                await loadRoom(false);
+                setShowEditEvent(false);
+                flashToast('已保存房间修改');
+              } catch (err) {
+                setEditError(err instanceof Error ? err.message : '保存失败');
+              } finally {
+                setSavingEdit(false);
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="modal-panel w-full sm:max-w-md max-h-[90vh] overflow-y-auto bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#182420]">编辑房间</h3>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setShowEditEvent(false)}
+                className="w-8 h-8 rounded-full bg-[#F1F4F0] flex items-center justify-center text-[#5D6E68] cursor-pointer"
+              >
+                <AppIcon name="close" size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[#5D6E68] mb-1">聚会标题</label>
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  maxLength={60}
+                  className="w-full h-10 px-3.5 rounded-[12px] bg-[#F1F4F0] text-base sm:text-sm text-[#182420] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#5D6E68] mb-1">补充说明</label>
+                <input
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  maxLength={240}
+                  className="w-full h-10 px-3.5 rounded-[12px] bg-[#F1F4F0] text-base sm:text-sm text-[#182420] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#5D6E68]">候选日期（至少 1 天）</span>
+                  <span className="text-[#96A59F] tabular-nums">已选 {editDates.length} 天</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-1">
+                  {buildEditDateChoices(room.event.dates).map((iso) => {
+                    const active = editDates.includes(iso);
+                    return (
+                      <button
+                        key={iso}
+                        type="button"
+                        onClick={() => {
+                          setEditDates((prev) => {
+                            if (prev.includes(iso)) {
+                              if (prev.length <= 1) {
+                                setEditError('至少保留 1 个候选日期');
+                                return prev;
+                              }
+                              setEditError('');
+                              return prev.filter((d) => d !== iso);
+                            }
+                            setEditError('');
+                            return [...prev, iso].sort();
+                          });
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-xs tabular-nums cursor-pointer ${
+                          active
+                            ? 'bg-[#1D3B34] text-white font-medium'
+                            : 'bg-[#E9EEE8] text-[#5D6E68]'
+                        }`}
+                      >
+                        {formatDateShort(iso)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-[#5D6E68] mb-1">开始时间</label>
+                  <select
+                    value={editStartHour}
+                    onChange={(e) => setEditStartHour(Number(e.target.value))}
+                    className="w-full h-10 px-3 rounded-[10px] bg-[#F1F4F0] text-sm tabular-nums text-[#182420] focus:outline-none"
+                  >
+                    {Array.from({ length: 16 }, (_, i) => i + 6).map((h) => (
+                      <option key={h} value={h}>
+                        {String(h).padStart(2, '0')}:00
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#5D6E68] mb-1">结束时间</label>
+                  <select
+                    value={editEndHour}
+                    onChange={(e) => setEditEndHour(Number(e.target.value))}
+                    className="w-full h-10 px-3 rounded-[10px] bg-[#F1F4F0] text-sm tabular-nums text-[#182420] focus:outline-none"
+                  >
+                    {Array.from({ length: 17 }, (_, i) => i + 8).map((h) => (
+                      <option key={h} value={h}>
+                        {String(h).padStart(2, '0')}:00
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs pt-1">
+                <span className="text-[#182420]">盲投模式</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={editBlindMode}
+                  onClick={() => setEditBlindMode((v) => !v)}
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer ${
+                    editBlindMode ? 'bg-[#1D3B34]' : 'bg-[#D4D4D8]'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      editBlindMode ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#182420]">收集人均预算</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={editEnableBudget}
+                  onClick={() => setEditEnableBudget((v) => !v)}
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer ${
+                    editEnableBudget ? 'bg-[#1D3B34]' : 'bg-[#D4D4D8]'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      editEnableBudget ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {editError && <p className="text-xs text-[#9A3412]">{editError}</p>}
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingEdit}
+              className="w-full h-11 rounded-full bg-[#1D3B34] text-white text-sm font-medium hover:bg-[#162E28] disabled:opacity-60 cursor-pointer"
+            >
+              {savingEdit ? '保存中…' : '保存修改'}
+            </button>
           </form>
         </div>
       )}

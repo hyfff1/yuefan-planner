@@ -33,6 +33,15 @@ export function saveRecentRoom(room: Omit<RecentRoom, 'updatedAt'>): void {
   }
 }
 
+export function removeRecentRoom(eventId: string): void {
+  try {
+    const next = getRecentRooms().filter((r) => r.id !== eventId);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
 export function getLastNickname(): string {
   try {
     return localStorage.getItem(NICK_KEY) ?? '';

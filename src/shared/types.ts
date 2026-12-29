@@ -88,6 +88,27 @@ export interface CommentItem {
   createdAt: string;
 }
 
+export interface ExpenseItem {
+  id: string;
+  title: string;
+  amountCents: number;
+  paidByParticipantId: string;
+  paidByName: string;
+  splitParticipantIds: string[];
+  createdByParticipantId: string;
+  createdAt: string;
+}
+
+export interface UpdateEventPayload {
+  title?: string;
+  description?: string;
+  dates?: string[];
+  startHour?: number;
+  endHour?: number;
+  blindMode?: boolean;
+  enableBudget?: boolean;
+}
+
 export interface EventRoomResponse {
   event: EventSummary;
   isHost: boolean;
@@ -104,6 +125,8 @@ export interface EventRoomResponse {
   activityOptions: RankedOption[];
   dietarySummary: DietaryBudgetSummary;
   comments: CommentItem[];
+  expenses: ExpenseItem[];
+  settledTransferKeys: string[];
 }
 
 export interface CreateEventPayload {
