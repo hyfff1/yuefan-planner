@@ -1,6 +1,7 @@
 import type {
   CreateEventPayload,
   CreateEventResponse,
+  CurrencyCode,
   EventRoomResponse,
   FinalizedPlan,
   JoinEventResponse,
@@ -247,6 +248,7 @@ export async function addExpense(
   payload: {
     title: string;
     amountCents: number;
+    currency?: CurrencyCode;
     paidByParticipantId: string;
     splitParticipantIds: string[];
   }

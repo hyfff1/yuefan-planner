@@ -88,10 +88,13 @@ export interface CommentItem {
   createdAt: string;
 }
 
+export type CurrencyCode = 'CNY' | 'HKD';
+
 export interface ExpenseItem {
   id: string;
   title: string;
   amountCents: number;
+  currency: CurrencyCode;
   paidByParticipantId: string;
   paidByName: string;
   splitParticipantIds: string[];

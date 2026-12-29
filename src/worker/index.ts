@@ -4,6 +4,7 @@ import {
   FOOD_PRESETS,
   ACTIVITY_PRESETS,
   type CommentItem,
+  type CurrencyCode,
   type EventRoomResponse,
   type EventStatus,
   type ExpenseItem,
@@ -80,6 +81,7 @@ interface ExpenseRow {
   event_id: string;
   title: string;
   amount_cents: number;
+  currency: CurrencyCode;
   paid_by_participant_id: string;
   split_participant_ids_json: string;
   created_by_participant_id: string;
@@ -259,6 +261,7 @@ const renameSchema = z.object({
 const createExpenseSchema = z.object({
   title: z.string().trim().min(1, '请输入项目名称').max(60, '项目名称最多 60 字'),
   amountCents: z.number().int().min(1, '金额须大于 0').max(100_000_000, '金额过大'),
+  currency: z.enum(['CNY', 'HKD']).optional().default('CNY'),
   paidByParticipantId: z.string().min(1, '请选择付款人'),
   splitParticipantIds: z
     .array(z.string().min(1))
@@ -391,7 +394,7 @@ app.get('/api/events/:id', async (c) => {
       .bind(eventId)
       .all<CommentRow>(),
     c.env.DB.prepare(
-      `SELECT id, event_id, title, amount_cents, paid_by_participant_id, split_participant_ids_json, created_by_participant_id, created_at
+      `SELECT id, event_id, title, amount_cents, currency, paid_by_participant_id, split_participant_ids_json, created_by_participant_id, created_at
        FROM expenses WHERE event_id = ? ORDER BY created_at ASC`
     )
       .bind(eventId)
@@ -461,6 +464,7 @@ app.get('/api/events/:id', async (c) => {
     id: r.id,
     title: r.title,
     amountCents: r.amount_cents,
+    currency: r.currency === 'HKD' ? 'HKD' : 'CNY',
     paidByParticipantId: r.paid_by_participant_id,
     paidByName: participantsById.get(r.paid_by_participant_id)?.name ?? '已移除成员',
     splitParticipantIds: safeJsonParse<string[]>(r.split_participant_ids_json, []),
@@ -1216,14 +1220,15 @@ app.post('/api/events/:id/expenses', async (c) => {
   const expenseId = generateShortId(10);
   const now = new Date().toISOString();
   await c.env.DB.prepare(
-    `INSERT INTO expenses (id, event_id, title, amount_cents, paid_by_participant_id, split_participant_ids_json, created_by_participant_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO expenses (id, event_id, title, amount_cents, currency, paid_by_participant_id, split_participant_ids_json, created_by_participant_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       expenseId,
       eventId,
       parsed.data.title,
       parsed.data.amountCents,
+      parsed.data.currency,
       parsed.data.paidByParticipantId,
       JSON.stringify(filteredSplits),
       me.id,

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   buildBillSummaryText,
-  computeBillSplit,
+  computeMultiCurrencyBillSplit,
   formatCents,
+  formatTotalsLabel,
   parseYuanToCents,
 } from '../../shared/billSplit.ts';
-import type { EventRoomResponse } from '../../shared/types.ts';
+import type { CurrencyCode, EventRoomResponse } from '../../shared/types.ts';
 import { copyToClipboard } from '../api.ts';
 import { AppIcon } from './Icons.tsx';
 
@@ -14,6 +15,7 @@ interface BillSplitPanelProps {
   onAddExpense: (payload: {
     title: string;
     amountCents: number;
+    currency: CurrencyCode;
     paidByParticipantId: string;
     splitParticipantIds: string[];
   }) => Promise<void>;
@@ -34,6 +36,7 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
   const [showAdd, setShowAdd] = useState(false);
   const [title, setTitle] = useState('');
   const [amountInput, setAmountInput] = useState('');
+  const [currency, setCurrency] = useState<CurrencyCode>('CNY');
   const [paidById, setPaidById] = useState('');
   const [splitIds, setSplitIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -47,7 +50,7 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
   );
 
   const splitResult = useMemo(
-    () => computeBillSplit(room.expenses, room.participants),
+    () => computeMultiCurrencyBillSplit(room.expenses, room.participants),
     [room.expenses, room.participants]
   );
 
@@ -72,6 +75,7 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
     }
     setTitle('');
     setAmountInput('');
+    setCurrency('CNY');
     setPaidById(room.me.id);
     setSplitIds(room.participants.map((p) => p.id));
     setFormError('');
@@ -111,6 +115,7 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
       await onAddExpense({
         title: cleanTitle,
         amountCents: cents,
+        currency,
         paidByParticipantId: paidById,
         splitParticipantIds: splitIds,
       });
@@ -123,18 +128,20 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
     }
   };
 
+  const totalLabel = formatTotalsLabel(splitResult.totalsByCurrency);
+
   return (
     <div className="space-y-3.5 pb-4">
       {/* Summary Card */}
       <section className="surface-card p-4 space-y-3">
         <div className="flex items-end justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <div className="text-xs text-[#5D6E68]">总花费</div>
-            <div className="text-2xl font-bold text-[#182420] tabular-nums mt-0.5">
-              {formatCents(splitResult.totalCents)}
+            <div className="text-2xl font-bold text-[#182420] tabular-nums mt-0.5 break-words">
+              {totalLabel}
             </div>
           </div>
-          <span className="text-xs text-[#96A59F] tabular-nums">
+          <span className="text-xs text-[#96A59F] tabular-nums shrink-0">
             共 {room.expenses.length} 笔
           </span>
         </div>
@@ -206,7 +213,7 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
                         settled ? 'line-through text-[#5D6E68]' : 'text-[#1D3B34]'
                       }`}
                     >
-                      {formatCents(t.amountCents)}
+                      {formatCents(t.amountCents, t.currency)}
                     </span>
                     <button
                       type="button"
@@ -247,6 +254,7 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
           <h3 className="text-sm font-semibold text-[#182420]">消费记录</h3>
           <div className="divide-y divide-[#E3E8E1]">
             {room.expenses.map((exp) => {
+              const cur: CurrencyCode = exp.currency === 'HKD' ? 'HKD' : 'CNY';
               const validSplits = exp.splitParticipantIds.filter((id) => namesById.has(id));
               const allIn =
                 validSplits.length === room.participants.length && room.participants.length > 0;
@@ -261,22 +269,29 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
                   className="py-2.5 first:pt-1 last:pb-0.5 flex items-start justify-between gap-3"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <div className="text-sm font-medium text-[#182420] truncate">
-                      {exp.title}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm font-medium text-[#182420] truncate">
+                        {exp.title}
+                      </span>
+                      {cur === 'HKD' && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#E9F0EC] text-[#1D3B34] text-[10px] font-semibold shrink-0">
+                          HKD
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-[#5D6E68] leading-relaxed">
                       <span>{exp.paidByName} 垫付</span>
                       <span className="mx-1">·</span>
                       <span className="tabular-nums">
                         {allIn
-                          ? `全员 ${validSplits.length} 人（约 ${formatCents(perPersonCents)}/人）`
+                          ? `全员 ${validSplits.length} 人（约 ${formatCents(perPersonCents, cur)}/人）`
                           : `${validSplits.map((id) => namesById.get(id)).join('、')} 分摊`}
                       </span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="text-sm font-semibold text-[#182420] tabular-nums">
-                      {formatCents(exp.amountCents)}
+                      {formatCents(exp.amountCents, cur)}
                     </span>
                     {canDelete &&
                       (confirmDelId === exp.id ? (
@@ -298,7 +313,7 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
                           onClick={() => {
                             setConfirmDelId(exp.id);
                             setTimeout(
-                              () => setConfirmDelId((cur) => (cur === exp.id ? null : cur)),
+                              () => setConfirmDelId((curId) => (curId === exp.id ? null : curId)),
                               2500
                             );
                           }}
@@ -352,16 +367,43 @@ export const BillSplitPanel: React.FC<BillSplitPanelProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#5D6E68] mb-1">
-                  金额（元） <span className="text-[#9A3412]">*</span>
-                </label>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-[#5D6E68]">
+                    金额（{currency === 'HKD' ? '港币 HK$' : '人民币 ¥'}）{' '}
+                    <span className="text-[#9A3412]">*</span>
+                  </label>
+                  <div className="inline-flex p-0.5 rounded-full bg-[#E9EEE8]">
+                    <button
+                      type="button"
+                      onClick={() => setCurrency('CNY')}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-all ${
+                        currency === 'CNY'
+                          ? 'bg-white text-[#182420] shadow-xs'
+                          : 'text-[#5D6E68]'
+                      }`}
+                    >
+                      人民币 ¥
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCurrency('HKD')}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-all ${
+                        currency === 'HKD'
+                          ? 'bg-white text-[#182420] shadow-xs'
+                          : 'text-[#5D6E68]'
+                      }`}
+                    >
+                      港币 HK$
+                    </button>
+                  </div>
+                </div>
                 <input
                   type="text"
                   inputMode="decimal"
                   value={amountInput}
                   onChange={(e) => setAmountInput(e.target.value)}
-                  placeholder="例如：386.5"
+                  placeholder={currency === 'HKD' ? '例如：420.5' : '例如：386.5'}
                   className="w-full h-11 px-3.5 rounded-[12px] bg-[#F1F4F0] text-base sm:text-sm tabular-nums text-[#182420] focus:outline-none"
                 />
               </div>

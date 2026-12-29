@@ -14,7 +14,12 @@ import {
   summarizeDietaryAndBudget,
 } from '../scoring.ts';
 import type { ExpenseItem, ParticipantPublic } from '../../shared/types.ts';
-import { computeBillSplit, formatCents, parseYuanToCents } from '../../shared/billSplit.ts';
+import {
+  computeBillSplit,
+  computeMultiCurrencyBillSplit,
+  formatCents,
+  parseYuanToCents,
+} from '../../shared/billSplit.ts';
 
 const alice: ParticipantPublic = {
   id: 'p_alice',
@@ -271,6 +276,7 @@ describe('billSplit calculator', () => {
         id: 'e1',
         title: '火锅',
         amountCents: 10000,
+        currency: 'CNY',
         paidByParticipantId: alice.id,
         paidByName: alice.name,
         splitParticipantIds: [alice.id, bob.id, charlieUnSubmitted.id],
@@ -297,6 +303,7 @@ describe('billSplit calculator', () => {
         id: 'e1',
         title: '晚餐',
         amountCents: 30000,
+        currency: 'CNY',
         paidByParticipantId: alice.id,
         paidByName: alice.name,
         splitParticipantIds: [alice.id, bob.id, charlieUnSubmitted.id], // 100 each
@@ -307,6 +314,7 @@ describe('billSplit calculator', () => {
         id: 'e2',
         title: '清吧酒水',
         amountCents: 20000,
+        currency: 'CNY',
         paidByParticipantId: bob.id,
         paidByName: bob.name,
         splitParticipantIds: [alice.id, bob.id], // Charlie didn't drink -> 100 each
@@ -321,12 +329,69 @@ describe('billSplit calculator', () => {
     // Charlie: paid 0, owed 100 -> net -100
     expect(res.transfers).toEqual([
       {
-        key: 'p_charlie->p_alice:10000',
+        key: 'CNY:p_charlie->p_alice:10000',
+        currency: 'CNY',
         fromId: 'p_charlie',
         fromName: 'Charlie',
         toId: 'p_alice',
         toName: 'Alice',
         amountCents: 10000,
+      },
+    ]);
+  });
+
+  it('supports HKD formatting, parsing, and separate CNY/HKD settlements', () => {
+    expect(formatCents(12850, 'HKD')).toBe('HK$128.50');
+    expect(formatCents(20000, 'HKD')).toBe('HK$200');
+    expect(parseYuanToCents('HK$88.5')).toBe(8850);
+
+    const expenses: ExpenseItem[] = [
+      {
+        id: 'e1',
+        title: '深圳火锅',
+        amountCents: 20000,
+        currency: 'CNY',
+        paidByParticipantId: alice.id,
+        paidByName: alice.name,
+        splitParticipantIds: [alice.id, bob.id],
+        createdByParticipantId: alice.id,
+        createdAt: '2026-12-29T10:00:00Z',
+      },
+      {
+        id: 'e2',
+        title: '香港茶餐厅',
+        amountCents: 30000,
+        currency: 'HKD',
+        paidByParticipantId: bob.id,
+        paidByName: bob.name,
+        splitParticipantIds: [alice.id, bob.id],
+        createdByParticipantId: bob.id,
+        createdAt: '2026-12-29T11:00:00Z',
+      },
+    ];
+    const multi = computeMultiCurrencyBillSplit(expenses, [alice, bob]);
+    expect(multi.totalsByCurrency).toEqual([
+      { currency: 'CNY', totalCents: 20000 },
+      { currency: 'HKD', totalCents: 30000 },
+    ]);
+    expect(multi.transfers).toEqual([
+      {
+        key: 'CNY:p_bob->p_alice:10000',
+        currency: 'CNY',
+        fromId: 'p_bob',
+        fromName: 'Bob',
+        toId: 'p_alice',
+        toName: 'Alice',
+        amountCents: 10000,
+      },
+      {
+        key: 'HKD:p_alice->p_bob:15000',
+        currency: 'HKD',
+        fromId: 'p_alice',
+        fromName: 'Alice',
+        toId: 'p_bob',
+        toName: 'Bob',
+        amountCents: 15000,
       },
     ]);
   });
