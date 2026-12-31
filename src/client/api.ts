@@ -108,7 +108,7 @@ export async function joinEvent(eventId: string, name: string, pin?: string): Pr
 
 export async function updateProfile(
   eventId: string,
-  payload: { dietary: string[]; maxBudget: number | null; travelNote: string }
+  payload: { dietary?: string[]; maxBudget?: number | null; travelNote?: string }
 ): Promise<void> {
   await requestJson<{ ok: boolean }>(`/api/events/${encodeURIComponent(eventId)}/me/profile`, {
     method: 'PUT',

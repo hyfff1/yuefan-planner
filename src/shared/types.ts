@@ -33,9 +33,13 @@ export interface ParticipantPublic {
   id: string;
   name: string;
   hasPin: boolean;
+  /** 具体忌口，不含「没有忌口」标记 */
   dietary: string[];
+  /** 填过忌口这一步（选了「没有忌口」也算） */
+  dietaryFilled: boolean;
   maxBudget: number | null;
   travelNote: string;
+  /** 至少存了 1 个有空时间才算已填 */
   hasSubmitted: boolean;
   createdAt: string;
 }
@@ -255,12 +259,17 @@ export const BUDGET_PRESETS: { label: string; value: number | null }[] = [
   { label: '≤ ¥800', value: 800 },
 ];
 
+/** 日在前、月在后：12/1 是 1 月 12 日 */
+export function formatDayMonth(day: number, month: number): string {
+  return `${day}/${month}`;
+}
+
 export function formatDateShort(dateStr: string): string {
   const parts = dateStr.split('-').map(Number);
   if (parts.length !== 3 || parts.some(Number.isNaN)) return dateStr;
   const d = new Date(parts[0], parts[1] - 1, parts[2]);
   const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  return `${parts[1]}/${parts[2]} ${weekdays[d.getDay()]}`;
+  return `${formatDayMonth(parts[2], parts[1])} ${weekdays[d.getDay()]}`;
 }
 
 export function formatDateMonthDay(dateStr: string): string {

@@ -19,12 +19,45 @@ function formatIcsLocal(d: Date): string {
   );
 }
 
-function parseDateAndTime(
-  plan: FinalizedPlan,
+/**
+ * 认出定局日期里的月和日。
+ * 「1月12日」按月日读；「12/1」按日在前、月在后读。
+ * 以前的房间可能手填过「1/12」这种月在前的写法：只有反过来才对得上候选日期时，才反过来读。
+ */
+export function parseMonthDay(
+  dateLabel: string,
+  candidateDates: string[]
+): { month: number; day: number } | null {
+  const isCandidate = (month: number, day: number) =>
+    candidateDates.some((iso) => {
+      const parts = iso.split('-').map(Number);
+      return parts[1] === month && parts[2] === day;
+    });
+  const isRealDate = (month: number, day: number) =>
+    month >= 1 && month <= 12 && day >= 1 && day <= 31;
+
+  const iso = dateLabel.match(/\d{4}\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})/);
+  if (iso) return { month: Number(iso[1]), day: Number(iso[2]) };
+
+  const chinese = dateLabel.match(/(\d{1,2})\s*月\s*(\d{1,2})/);
+  if (chinese) return { month: Number(chinese[1]), day: Number(chinese[2]) };
+
+  const slashed = dateLabel.match(/(\d{1,2})\s*[/.-]\s*(\d{1,2})/);
+  if (!slashed) return null;
+  const first = Number(slashed[1]);
+  const second = Number(slashed[2]);
+  const dayFirst = { month: second, day: first };
+  const monthFirst = { month: first, day: second };
+  if (isCandidate(dayFirst.month, dayFirst.day)) return dayFirst;
+  if (isCandidate(monthFirst.month, monthFirst.day)) return monthFirst;
+  return isRealDate(dayFirst.month, dayFirst.day) ? dayFirst : monthFirst;
+}
+
+export function parseDateAndTime(
+  plan: Pick<FinalizedPlan, 'dateLabel' | 'timeRange'>,
   fallbackDates: string[]
 ): { start: Date; end: Date } {
-  // Try YYYY-MM-DD from fallbackDates matching month/day in dateLabel
-  const mdMatch = plan.dateLabel.match(/(\d{1,2})\s*[月/.-]\s*(\d{1,2})/);
+  const monthDay = parseMonthDay(plan.dateLabel, fallbackDates);
   const baseYear = fallbackDates[0]
     ? Number(fallbackDates[0].slice(0, 4))
     : new Date().getFullYear();
@@ -33,9 +66,9 @@ function parseDateAndTime(
   let month = new Date().getMonth() + 1;
   let day = new Date().getDate();
 
-  if (mdMatch) {
-    month = Number(mdMatch[1]);
-    day = Number(mdMatch[2]);
+  if (monthDay) {
+    month = monthDay.month;
+    day = monthDay.day;
     const matchedIso = fallbackDates.find((iso) => {
       const parts = iso.split('-').map(Number);
       return parts[1] === month && parts[2] === day;

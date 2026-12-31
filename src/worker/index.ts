@@ -13,6 +13,7 @@ import {
   type ParticipantPublic,
   type VoteType,
 } from '../shared/types.ts';
+import { MAX_DIETARY_TAGS, normalizeDietaryForStorage, splitStoredDietary } from '../shared/dietary.ts';
 import {
   generateSecretToken,
   generateShortId,
@@ -97,18 +98,33 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-function toParticipantPublic(row: ParticipantRow): ParticipantPublic {
+/** 有没有存过时间，只看 availability 表：以前只投票没选时间的人，has_submitted 也是 1，不能算已填。 */
+function toParticipantPublic(row: ParticipantRow, hasTime: boolean): ParticipantPublic {
   return {
     id: row.id,
     name: row.name,
     hasPin: Boolean(row.pin_hash),
-    dietary: safeJsonParse<string[]>(row.dietary_json, []),
+    ...splitStoredDietary(safeJsonParse<string[]>(row.dietary_json, [])),
     maxBudget: row.max_budget,
     travelNote: row.travel_note,
-    hasSubmitted: row.has_submitted === 1,
+    hasSubmitted: hasTime,
     createdAt: row.created_at,
   };
 }
+
+async function hasSavedTime(
+  db: D1Database,
+  eventId: string,
+  participantId: string
+): Promise<boolean> {
+  const row = await db
+    .prepare('SELECT 1 AS found FROM availability WHERE event_id = ? AND participant_id = ? LIMIT 1')
+    .bind(eventId, participantId)
+    .first<{ found: number }>();
+  return Boolean(row);
+}
+
+const NEED_TIME_ERROR = '请先选好你有空的时间，再选这个';
 
 function isSafeHttpUrl(url: string): boolean {
   if (!url) return true;
@@ -197,10 +213,14 @@ const hostAuthSchema = z.object({
   pin: z.string().trim().regex(pinRegex, '请输入 4 位管理口令'),
 });
 
+// 三项各存各的：只传忌口时，不会动到预算和备注
 const profileSchema = z.object({
-  dietary: z.array(z.string().trim().min(1).max(20)).max(16),
-  maxBudget: z.number().int().min(0).max(10000).nullable(),
-  travelNote: z.string().trim().max(120, '备注最多 120 字'),
+  dietary: z
+    .array(z.string().trim().min(1).max(20))
+    .max(MAX_DIETARY_TAGS, `忌口最多选 ${MAX_DIETARY_TAGS} 项`)
+    .optional(),
+  maxBudget: z.number().int().min(0).max(10000).nullable().optional(),
+  travelNote: z.string().trim().max(120, '备注最多 120 字').optional(),
 });
 
 const availabilitySchema = z.object({
@@ -415,9 +435,12 @@ app.get('/api/events/:id', async (c) => {
     }
   }
 
-  const participants = participantRes.results.map(toParticipantPublic);
+  const idsWithTime = new Set(availabilityRes.results.map((r) => r.participant_id));
+  const participants = participantRes.results.map((r) =>
+    toParticipantPublic(r, idsWithTime.has(r.id))
+  );
   const participantsById = new Map(participants.map((p) => [p.id, p]));
-  const me = meRow ? toParticipantPublic(meRow) : null;
+  const me = meRow ? toParticipantPublic(meRow, idsWithTime.has(meRow.id)) : null;
   const submittedCount = participants.filter((p) => p.hasSubmitted).length;
 
   const myAvailability = me
@@ -441,7 +464,8 @@ app.get('/api/events/:id', async (c) => {
   const rankedActivity = rankOptions(activityRows, votesRes.results, participantsById, me?.id ?? null);
 
   const masked = applyBlindMask({
-    blindMode: event.blind_mode === 1,
+    // 定局以后结果对所有人开放
+    blindMode: event.blind_mode === 1 && event.status !== 'finalized',
     isHost,
     me,
     myAvailability,
@@ -578,7 +602,10 @@ app.post('/api/events/:id/join', async (c) => {
       .run();
 
     return c.json({
-      participant: toParticipantPublic(existing),
+      participant: toParticipantPublic(
+        existing,
+        await hasSavedTime(c.env.DB, eventId, existing.id)
+      ),
       sessionToken: newToken,
     });
   }
@@ -600,6 +627,7 @@ app.post('/api/events/:id/join', async (c) => {
     name,
     hasPin: Boolean(pinHash),
     dietary: [],
+    dietaryFilled: false,
     maxBudget: null,
     travelNote: '',
     hasSubmitted: false,
@@ -621,12 +649,18 @@ app.put('/api/events/:id/me/profile', async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? '参数有误' }, 400);
   }
 
-  const uniqueDietary = Array.from(new Set(parsed.data.dietary));
+  const { dietary, maxBudget, travelNote } = parsed.data;
   const now = new Date().toISOString();
   await c.env.DB.prepare(
     'UPDATE participants SET dietary_json = ?, max_budget = ?, travel_note = ?, updated_at = ? WHERE id = ?'
   )
-    .bind(JSON.stringify(uniqueDietary), parsed.data.maxBudget, parsed.data.travelNote, now, me.id)
+    .bind(
+      dietary === undefined ? me.dietary_json : JSON.stringify(normalizeDietaryForStorage(dietary)),
+      maxBudget === undefined ? me.max_budget : maxBudget,
+      travelNote === undefined ? me.travel_note : travelNote,
+      now,
+      me.id
+    )
     .run();
 
   return c.json({ ok: true });
@@ -694,6 +728,9 @@ app.post('/api/events/:id/options', async (c) => {
 
   const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
   if (!me) return c.json({ error: '请先输入昵称加入后再提名' }, 401);
+  if (!(await hasSavedTime(c.env.DB, eventId, me.id))) {
+    return c.json({ error: NEED_TIME_ERROR }, 403);
+  }
 
   const raw = await c.req.json().catch(() => null);
   const parsed = createOptionSchema.safeParse(raw);
@@ -723,10 +760,6 @@ app.post('/api/events/:id/options', async (c) => {
       `INSERT INTO votes (id, event_id, option_id, participant_id, category, vote_type, created_at)
        VALUES (?, ?, ?, ?, ?, 'like', ?)`
     ).bind(generateShortId(12), eventId, optId, me.id, parsed.data.category, now),
-    c.env.DB.prepare('UPDATE participants SET has_submitted = 1, updated_at = ? WHERE id = ?').bind(
-      now,
-      me.id
-    ),
   ]);
 
   return c.json({ id: optId }, 201);
@@ -771,6 +804,9 @@ app.post('/api/events/:id/votes/bulk-like', async (c) => {
   const eventId = c.req.param('id');
   const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
   if (!me) return c.json({ error: '请先输入昵称加入后再投票' }, 401);
+  if (!(await hasSavedTime(c.env.DB, eventId, me.id))) {
+    return c.json({ error: NEED_TIME_ERROR }, 403);
+  }
 
   const raw = await c.req.json().catch(() => null);
   const parsed = bulkLikeSchema.safeParse(raw);
@@ -802,12 +838,7 @@ app.post('/api/events/:id/votes/bulk-like', async (c) => {
   ]);
 
   const existingOptionIds = new Set(voteRes.results.map((r) => r.option_id));
-  const stmts: D1PreparedStatement[] = [
-    c.env.DB.prepare('UPDATE participants SET has_submitted = 1, updated_at = ? WHERE id = ?').bind(
-      now,
-      me.id
-    ),
-  ];
+  const stmts: D1PreparedStatement[] = [];
 
   // Preserve any existing super/veto votes; insert 'like' for all unvoted options
   for (const opt of optRes.results) {
@@ -821,7 +852,7 @@ app.post('/api/events/:id/votes/bulk-like', async (c) => {
     }
   }
 
-  await c.env.DB.batch(stmts);
+  if (stmts.length > 0) await c.env.DB.batch(stmts);
   return c.json({ ok: true });
 });
 
@@ -830,6 +861,9 @@ app.post('/api/events/:id/votes', async (c) => {
   const eventId = c.req.param('id');
   const me = await findParticipantBySession(c.env.DB, eventId, c.req.header('x-session-token'));
   if (!me) return c.json({ error: '请先输入昵称加入后再投票' }, 401);
+  if (!(await hasSavedTime(c.env.DB, eventId, me.id))) {
+    return c.json({ error: NEED_TIME_ERROR }, 403);
+  }
 
   const raw = await c.req.json().catch(() => null);
   const parsed = voteSchema.safeParse(raw);
@@ -884,13 +918,6 @@ app.post('/api/events/:id/votes', async (c) => {
       ).bind(generateShortId(12), eventId, optionId, me.id, option.category, voteType, now)
     );
   }
-
-  stmts.push(
-    c.env.DB.prepare('UPDATE participants SET has_submitted = 1, updated_at = ? WHERE id = ?').bind(
-      now,
-      me.id
-    )
-  );
 
   await c.env.DB.batch(stmts);
   return c.json({ ok: true });

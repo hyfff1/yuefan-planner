@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatDateShort,
   makeSlotKey,
@@ -7,6 +7,7 @@ import {
   type RankedOption,
   type VoteType,
 } from '../../shared/types.ts';
+import { splitStoredDietary } from '../../shared/dietary.ts';
 import {
   addComment,
   addExpense,
@@ -44,6 +45,7 @@ import { AvatarStack } from '../components/MorandiAvatars.tsx';
 import { TimeGrid } from '../components/TimeGrid.tsx';
 import { OptionVotingPanel } from '../components/OptionVotingPanel.tsx';
 import { DecisionWheelModal } from '../components/DecisionWheelModal.tsx';
+import { DietaryStepPanel } from '../components/DietaryStepPanel.tsx';
 import { ProfileCommentsPanel } from '../components/ProfileCommentsPanel.tsx';
 import { FinalizeAndPosterModal } from '../components/FinalizeAndPosterModal.tsx';
 import { ResultsPanel } from '../components/ResultsPanel.tsx';
@@ -54,7 +56,10 @@ interface EventRoomPageProps {
   onNavigateHome: () => void;
 }
 
-type RoomTab = 'time' | 'food' | 'activity' | 'results' | 'profile' | 'bill';
+type RoomTab = 'time' | 'food' | 'activity' | 'dietary' | 'results' | 'profile' | 'bill';
+
+/** 没选时间就不能去的几步；备注和账单一直开着 */
+const STEPS_AFTER_TIME: RoomTab[] = ['food', 'activity', 'dietary', 'results'];
 
 function toIsoDateLocal(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -72,6 +77,23 @@ function buildEditDateChoices(existingDates: string[]): string[] {
     set.add(toIsoDateLocal(d));
   }
   return Array.from(set).sort();
+}
+
+/** 至少存了 1 个有空时间，才能往下走。发起人和已定局的房间不拦。 */
+function needsTimeFirst(room: EventRoomResponse): boolean {
+  return !room.me?.hasSubmitted && !room.isHost && room.event.status !== 'finalized';
+}
+
+/** 还没存完的忌口盖在服务器数据上，免得定时刷新把刚点的闪没 */
+function withDietaryDraft(room: EventRoomResponse, draft: string[] | null): EventRoomResponse {
+  if (!draft || !room.me) return room;
+  const patch = splitStoredDietary(draft);
+  const meId = room.me.id;
+  return {
+    ...room,
+    me: { ...room.me, ...patch },
+    participants: room.participants.map((p) => (p.id === meId ? { ...p, ...patch } : p)),
+  };
 }
 
 export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigateHome }) => {
@@ -118,6 +140,11 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
   const [editError, setEditError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // 刚点的忌口先显示出来，再排队存到服务器
+  const dietaryDraftRef = useRef<string[] | null>(null);
+  const dietarySavingRef = useRef(false);
+  const [dietarySaving, setDietarySaving] = useState(false);
+
   const shareUrl = `${window.location.origin}/e/${eventId}`;
 
   const flashToast = (msg: string) => {
@@ -130,7 +157,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
       if (showSpinner) setLoading(true);
       try {
         const data = await fetchEventRoom(eventId);
-        setRoom(data);
+        setRoom(withDietaryDraft(data, dietaryDraftRef.current));
         setError('');
         saveRecentRoom({
           id: data.event.id,
@@ -152,6 +179,14 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
   useEffect(() => {
     void loadRoom(true);
   }, [loadRoom]);
+
+  // 走到一半时间没了（比如发起人改了日期）：退回选时间，重新保存后再往下走
+  const sentBackToTime = room !== null && needsTimeFirst(room) && STEPS_AFTER_TIME.includes(tab);
+  useEffect(() => {
+    if (!sentBackToTime) return;
+    setTab('time');
+    flashToast('先选好有空的时间，再往下走');
+  }, [sentBackToTime]);
 
   // Auto-open Share Invitation Card right after event creation (?share=1), then clean URL
   useEffect(() => {
@@ -330,6 +365,23 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
   const topActivity = room.activityOptions[0];
   const isFinalized = room.event.status === 'finalized';
 
+  const hasTime = Boolean(room.me?.hasSubmitted);
+  const stepsLocked = needsTimeFirst(room);
+  const activeTab: RoomTab = stepsLocked && STEPS_AFTER_TIME.includes(tab) ? 'time' : tab;
+
+  const goTo = (next: RoomTab) => {
+    setTab(next);
+    window.scrollTo({ top: 0 });
+  };
+  const askForTime = () => {
+    goTo('time');
+    flashToast(room.me ? '先选好有空的时间，再往下走' : '先填昵称、选好时间，再往下走');
+  };
+  const openTab = (next: RoomTab) => {
+    if (stepsLocked && STEPS_AFTER_TIME.includes(next)) askForTime();
+    else setTab(next);
+  };
+
   const tabs: { id: RoomTab; label: string }[] = [
     { id: 'time', label: '选时间' },
     { id: 'food', label: `吃什么${room.foodOptions.length > 0 ? ` ${room.foodOptions.length}` : ''}` },
@@ -337,6 +389,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
       id: 'activity',
       label: `玩什么${room.activityOptions.length > 0 ? ` ${room.activityOptions.length}` : ''}`,
     },
+    { id: 'dietary', label: '忌口' },
     { id: 'results', label: '结果' },
     { id: 'profile', label: `备注${room.comments.length > 0 ? ` ${room.comments.length}` : ''}` },
     { id: 'bill', label: `账单${room.expenses.length > 0 ? ` ${room.expenses.length}` : ''}` },
@@ -359,6 +412,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     const allOpts = [...room.foodOptions, ...room.activityOptions];
     const target = allOpts.find((o) => o.id === optionId);
     if (!target) return;
+    if (!hasTime) return askForTime();
 
     const MAX_SPECIAL = 2;
     const categoryList = target.category === 'food' ? room.foodOptions : room.activityOptions;
@@ -401,7 +455,12 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     }
   };
 
-  const handleBulkLike = async (category: OptionCategory, enable: boolean) => {
+  const handleBulkLike = async (
+    category: OptionCategory,
+    enable: boolean,
+    doneMsg = enable ? '已全选点赞' : '已取消全部点赞'
+  ) => {
+    if (!hasTime) return askForTime();
     setRoom((prev) => {
       if (!prev) return prev;
       const key = category === 'food' ? 'foodOptions' : 'activityOptions';
@@ -415,12 +474,48 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
     });
     try {
       await bulkLikeCategory(eventId, category, enable);
-      flashToast(enable ? '已全选点赞' : '已取消全部点赞');
+      flashToast(doneMsg);
       await loadRoom(false);
     } catch (err) {
       flashToast(err instanceof Error ? err.message : '操作失败');
       await loadRoom(false);
     }
+  };
+
+  // 「都可以」：全部点赞，马上去下一步；已经选过的就直接走
+  const handleVoteStepDone = (
+    category: OptionCategory,
+    choice: 'anyOk' | 'picked',
+    next: RoomTab
+  ) => {
+    if (!hasTime) return askForTime();
+    goTo(next);
+    const hasOptions =
+      (category === 'food' ? room.foodOptions : room.activityOptions).length > 0;
+    if (choice === 'anyOk' && hasOptions) void handleBulkLike(category, true, '记下了：都可以');
+  };
+
+  // 点一下忌口就存；连着点时只管存最后的样子
+  const handleDietaryChange = async (next: string[]) => {
+    dietaryDraftRef.current = next;
+    setRoom((prev) => (prev ? withDietaryDraft(prev, next) : prev));
+    if (dietarySavingRef.current) return;
+    dietarySavingRef.current = true;
+    setDietarySaving(true);
+    try {
+      let sent: string[] | null = null;
+      while (dietaryDraftRef.current !== null && dietaryDraftRef.current !== sent) {
+        sent = dietaryDraftRef.current;
+        await updateProfile(eventId, { dietary: sent });
+      }
+    } catch (err) {
+      flashToast(err instanceof Error ? `忌口没存上：${err.message}` : '忌口没存上，请再点一次');
+    } finally {
+      dietaryDraftRef.current = null;
+      dietarySavingRef.current = false;
+      setDietarySaving(false);
+    }
+    await loadRoom(false);
   };
 
   const handlePickWheelAsFinal = (opt: RankedOption) => {
@@ -629,7 +724,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                     </div>
                   ) : (
                     <p className="text-[#5D6E68]">
-                      提交你的有空时间或投出第一票后，即可查看当前最高共识组合与海报预览。
+                      选好你有空的时间后，就能看目前最多人选的方案和海报预览。
                     </p>
                   )}
 
@@ -669,14 +764,20 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
         {/* Minimal Underline Navigation (no heavy nested boxes!) */}
         <nav className="px-4 pt-3.5 flex items-center gap-4 border-b border-[#E3E8E1] overflow-x-auto no-scrollbar">
           {tabs.map((t) => {
-            const active = tab === t.id;
+            const active = activeTab === t.id;
+            const locked = stepsLocked && STEPS_AFTER_TIME.includes(t.id);
             return (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id)}
+                aria-disabled={locked}
+                onClick={() => openTab(t.id)}
                 className={`pb-2.5 text-[13px] whitespace-nowrap tabular-nums relative transition-colors cursor-pointer ${
-                  active ? 'text-[#182420] font-semibold' : 'text-[#5D6E68] font-medium'
+                  active
+                    ? 'text-[#182420] font-semibold'
+                    : locked
+                      ? 'text-[#96A59F] font-medium'
+                      : 'text-[#5D6E68] font-medium'
                 }`}
               >
                 {t.label}
@@ -690,7 +791,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
 
         {/* Active Panel */}
         <main className="px-4 pt-4">
-          {tab === 'time' && (
+          {activeTab === 'time' && (
             <TimeGrid
               dates={room.event.dates}
               startHour={room.event.startHour}
@@ -707,11 +808,11 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                 await loadRoom(false);
               }}
               onRequireJoin={() => setShowJoin(true)}
-              onGoToFood={() => setTab('food')}
+              onNext={isFinalized ? undefined : () => goTo('food')}
             />
           )}
 
-          {tab === 'food' && (
+          {activeTab === 'food' && (
             <OptionVotingPanel
               category="food"
               options={room.foodOptions}
@@ -734,12 +835,15 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                 flashToast('已删除选项');
               }}
               onOpenWheel={() => setWheelCategory('food')}
-              onOpenProfile={() => setTab('profile')}
+              onOpenDietary={() => openTab('dietary')}
               onRequireJoin={() => setShowJoin(true)}
+              onNext={
+                isFinalized ? undefined : (choice) => handleVoteStepDone('food', choice, 'activity')
+              }
             />
           )}
 
-          {tab === 'activity' && (
+          {activeTab === 'activity' && (
             <OptionVotingPanel
               category="activity"
               options={room.activityOptions}
@@ -762,12 +866,30 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
                 flashToast('已删除选项');
               }}
               onOpenWheel={() => setWheelCategory('activity')}
+              onOpenDietary={() => openTab('dietary')}
+              onRequireJoin={() => setShowJoin(true)}
+              onNext={
+                isFinalized
+                  ? undefined
+                  : (choice) => handleVoteStepDone('activity', choice, 'dietary')
+              }
+            />
+          )}
+
+          {activeTab === 'dietary' && (
+            <DietaryStepPanel
+              key={room.me?.id ?? 'guest'}
+              me={room.me}
+              enableBudget={room.event.enableBudget}
+              saving={dietarySaving}
+              onChange={(next) => void handleDietaryChange(next)}
+              onNext={isFinalized ? undefined : () => goTo('results')}
               onOpenProfile={() => setTab('profile')}
               onRequireJoin={() => setShowJoin(true)}
             />
           )}
 
-          {tab === 'results' && (
+          {activeTab === 'results' && (
             <ResultsPanel
               room={room}
               shareUrl={shareUrl}
@@ -787,7 +909,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
             />
           )}
 
-          {tab === 'profile' && (
+          {activeTab === 'profile' && (
             <ProfileCommentsPanel
               me={room.me}
               participants={room.participants}
@@ -810,7 +932,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
             />
           )}
 
-          {tab === 'bill' && (
+          {activeTab === 'bill' && (
             <BillSplitPanel
               room={room}
               onAddExpense={async (payload) => {
@@ -1329,7 +1451,7 @@ export const EventRoomPage: React.FC<EventRoomPageProps> = ({ eventId, onNavigat
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#1D3B34] text-white text-xs font-medium shadow-lg">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#1D3B34] text-white text-xs font-medium shadow-lg">
           {toast}
         </div>
       )}

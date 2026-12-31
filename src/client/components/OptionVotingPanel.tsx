@@ -7,6 +7,7 @@ import type {
 } from '../../shared/types.ts';
 import { AppIcon } from './Icons.tsx';
 import { AvatarStack } from './MorandiAvatars.tsx';
+import { StepFooter } from './StepFooter.tsx';
 
 interface OptionVotingPanelProps {
   category: OptionCategory;
@@ -28,8 +29,10 @@ interface OptionVotingPanelProps {
   }) => Promise<void>;
   onDelete: (optionId: string) => Promise<void>;
   onOpenWheel: () => void;
-  onOpenProfile: () => void;
+  onOpenDietary: () => void;
   onRequireJoin: () => void;
+  /** 往下一步；定局后不再带着往下走，就不传 */
+  onNext?: (choice: 'anyOk' | 'picked') => void;
 }
 
 const SPICY_PATTERN = /川|麻辣|辣|湘|重庆|牛油|火锅|水煮|毛血旺|串串/;
@@ -48,8 +51,9 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
   onAdd,
   onDelete,
   onOpenWheel,
-  onOpenProfile,
+  onOpenDietary,
   onRequireJoin,
+  onNext,
 }) => {
   const [showAdd, setShowAdd] = useState(false);
   const [title, setTitle] = useState('');
@@ -67,6 +71,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
   const myVetoCount = options.filter((o) => o.myVote === 'veto').length;
   const allLikedOrVoted =
     options.length > 0 && options.every((o) => o.myVote !== null);
+  const hasPicked = options.some((o) => o.myVote !== null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const maxScore = Math.max(1, ...options.map((o) => o.score));
   const hasNoSpicyFriend = dietarySummary.tags.some((t) => t.tag.includes('不吃辣'));
@@ -157,7 +162,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
       {isFood && (
         <button
           type="button"
-          onClick={onOpenProfile}
+          onClick={onOpenDietary}
           className="surface-card w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-left hover:bg-[#F8FAF7] transition-colors cursor-pointer"
         >
           <span className="truncate text-[#182420]">
@@ -180,7 +185,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
               </>
             ) : (
               <span className="text-[#5D6E68]">
-                {enableBudget ? '还没人填写忌口或预算偏好' : '还没人填写忌口偏好'}
+                还没人填忌口
               </span>
             )}
           </span>
@@ -434,7 +439,7 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
       )}
 
       {/* Bottom Action Pills */}
-      <div className="flex items-center gap-2.5 pt-2 pb-4">
+      <div className={`flex items-center gap-2.5 pt-2 ${onNext ? '' : 'pb-4'}`}>
         <button
           type="button"
           onClick={onOpenWheel}
@@ -456,6 +461,16 @@ export const OptionVotingPanel: React.FC<OptionVotingPanelProps> = ({
           {isFood ? '提名新餐厅' : '提名新玩法'}
         </button>
       </div>
+
+      {onNext && (
+        <StepFooter
+          label={`${hasPicked ? '选好了' : '都可以'}，${isFood ? '去选玩什么' : '去填忌口'}`}
+          onClick={() => {
+            if (!meId) return onRequireJoin();
+            onNext(hasPicked ? 'picked' : 'anyOk');
+          }}
+        />
+      )}
 
       {/* Add Option Drawer */}
       {showAdd && (

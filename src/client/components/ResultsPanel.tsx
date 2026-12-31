@@ -9,6 +9,7 @@ import {
 import { copyToClipboard } from '../api.ts';
 import { AppIcon } from './Icons.tsx';
 import { AvatarBadge } from './MorandiAvatars.tsx';
+import { OrderReminderCard } from './OrderReminderCard.tsx';
 
 interface ResultsPanelProps {
   room: EventRoomResponse;
@@ -128,6 +129,12 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
     }
     return map;
   }, [room.foodOptions, room.activityOptions]);
+
+  // 已定局用定下的餐厅，没定局用目前领先的
+  const foodTitle =
+    (room.event.status === 'finalized' ? room.event.finalized?.foodTitle : '') ||
+    room.foodOptions.find((o) => o.vetoCount === 0 && o.score > 0)?.title ||
+    '';
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -304,7 +311,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
           </div>
           <p className="text-sm font-semibold text-[#182420]">盲投中</p>
           <p className="text-xs text-[#5D6E68] leading-relaxed">
-            已有 {room.submittedCount}/{room.totalParticipants} 人提交。提交你的时间或投一票后，即可查看汇总结果。
+            已有 {room.submittedCount}/{room.totalParticipants} 人提交。选好你有空的时间后，就能看汇总结果。
           </p>
         </div>
         {renderHostUnlockBox()}
@@ -375,6 +382,14 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
         )}
       </section>
 
+      <OrderReminderCard
+        eventTitle={room.event.title}
+        participants={room.participants}
+        foodTitle={foodTitle}
+        budgetLimit={room.event.enableBudget ? room.dietarySummary.minBudget : null}
+        onFlashToast={onFlashToast}
+      />
+
       {/* Best Time Top 3 */}
       {renderTimeCard(room.bestTimeRanges, room.isHost)}
 
@@ -388,29 +403,6 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
         room.isHost ? '玩什么完整排行' : '玩什么领先榜',
         room.activityOptions,
         room.isHost
-      )}
-
-      {/* Dietary & Budget Summary */}
-      {(room.dietarySummary.tags.length > 0 ||
-        (room.event.enableBudget && room.dietarySummary.minBudget !== null)) && (
-        <section className="surface-card p-4 space-y-2">
-          <h3 className="text-sm font-semibold text-[#182420]">忌口与偏好汇总</h3>
-          <div className="flex flex-wrap gap-1.5">
-            {room.dietarySummary.tags.map((t) => (
-              <span
-                key={t.tag}
-                className="px-2.5 py-1 rounded-full bg-[#E9F0EC] text-[#1D3B34] text-xs font-medium tabular-nums"
-              >
-                {t.tag} ({t.count})
-              </span>
-            ))}
-            {room.event.enableBudget && room.dietarySummary.minBudget !== null && (
-              <span className="px-2.5 py-1 rounded-full bg-[#F3EDE2] text-[#B45309] text-xs font-medium tabular-nums">
-                预算上限 ≤ ¥{room.dietarySummary.minBudget}
-              </span>
-            )}
-          </div>
-        </section>
       )}
 
       {/* Host-only Per-Participant Breakdown Table */}

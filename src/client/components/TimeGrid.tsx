@@ -7,6 +7,7 @@ import {
 } from '../../shared/types.ts';
 import { AppIcon } from './Icons.tsx';
 import { AvatarStack } from './MorandiAvatars.tsx';
+import { StepFooter } from './StepFooter.tsx';
 
 interface TimeGridProps {
   dates: string[];
@@ -21,7 +22,8 @@ interface TimeGridProps {
   submittedCount: number;
   onSave: (slots: string[]) => Promise<void>;
   onRequireJoin: () => void;
-  onGoToFood: () => void;
+  /** 存好时间后往下走；定局后不再带着往下走，就不传 */
+  onNext?: () => void;
 }
 
 const HEAT_BG = [
@@ -63,7 +65,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
   submittedCount,
   onSave,
   onRequireJoin,
-  onGoToFood,
+  onNext,
 }) => {
   const [viewMode, setViewMode] = useState<'paint' | 'heat'>(() =>
     me && me.hasSubmitted && !blindLocked ? 'heat' : 'paint'
@@ -72,7 +74,6 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [savedNudge, setSavedNudge] = useState(false);
   const [touchDragMode, setTouchDragMode] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
   const [highlightFriendId, setHighlightFriendId] = useState<string | null>(null);
@@ -131,7 +132,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     [participants]
   );
 
-  const persistNow = async (nextSet: Set<string>, version: number, showNudge = false): Promise<boolean> => {
+  const persistNow = async (nextSet: Set<string>, version: number): Promise<boolean> => {
     if (!me) return false;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -149,14 +150,13 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
       if (editVersionRef.current === version) {
         dirtyRef.current = false;
         setDirty(false);
-        if (showNudge) setSavedNudge(true);
       } else {
         // Queue a follow-up save for the latest local edits
         const latestVer = editVersionRef.current;
         const latestSet = new Set(draftRef.current);
         if (latestSet.size > 0) {
           saveTimerRef.current = setTimeout(() => {
-            void persistNow(latestSet, latestVer, showNudge);
+            void persistNow(latestSet, latestVer);
           }, 120);
         }
       }
@@ -184,7 +184,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     const version = editVersionRef.current;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      void persistNow(nextSet, version, false);
+      void persistNow(nextSet, version);
     }, 450);
   };
 
@@ -206,6 +206,32 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.id]);
+
+  // 刚涂完、还没到自动保存就切走：离开前补存一次，不会丢
+  const onSaveRef = useRef(onSave);
+  useEffect(() => {
+    onSaveRef.current = onSave;
+  });
+  useEffect(
+    () => () => {
+      if (dirtyRef.current && draftRef.current.size > 0) {
+        void onSaveRef.current(Array.from(draftRef.current)).catch(() => {});
+      }
+    },
+    []
+  );
+
+  const handleSaveAndNext = async () => {
+    if (!me) return onRequireJoin();
+    // 保存途中又改了格子，就把最新的也存好再走
+    let ok = true;
+    do {
+      ok = await persistNow(draftRef.current, editVersionRef.current);
+    } while (ok && dirtyRef.current);
+    if (!ok) return;
+    if (onNext) onNext();
+    else setViewMode('heat');
+  };
 
   const applySlotMutation = (slotKey: string, mode: 'add' | 'remove') => {
     const cur = draftRef.current;
@@ -309,7 +335,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     dirtyRef.current = true;
     setDraftSet(next);
     setDirty(true);
-    void persistNow(next, ver, next.size > 0);
+    void persistNow(next, ver);
   };
 
   const handleClearAll = () => {
@@ -351,7 +377,7 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
     dirtyRef.current = true;
     setDraftSet(next);
     setDirty(true);
-    void persistNow(next, ver, true);
+    void persistNow(next, ver);
   };
 
   const selectedIds = selectedSlot ? (availabilityBySlot[selectedSlot] ?? []) : [];
@@ -625,42 +651,29 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
 
       {/* Paint mode footer */}
       {viewMode === 'paint' && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs px-1">
-            <span className={saveError ? 'text-[#9A3412]' : 'text-[#5D6E68]'}>
-              {saveError || `已选 ${draftSet.size} / ${allSlots.length} 个小时`}
-            </span>
-            <span className="tabular-nums text-[#5D6E68]">
-              {saving ? '保存中…' : dirty ? '待保存' : '已同步'}
-            </span>
-          </div>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={async () => {
-              if (!me) return onRequireJoin();
-              const ok = await persistNow(draftRef.current, editVersionRef.current, true);
-              if (ok) setViewMode('heat');
-            }}
-            className="w-full h-11 rounded-full bg-[#1D3B34] text-white text-sm font-medium hover:bg-[#162E28] disabled:opacity-60 transition-colors cursor-pointer"
-          >
-            {saving ? '保存中…' : me ? '保存我的时间并看热力图' : '先填昵称开始选时间'}
-          </button>
-        </div>
-      )}
-
-      {/* Next-step gentle nudge after saving */}
-      {savedNudge && (
-        <div className="surface-card px-4 py-3 flex items-center justify-between gap-2 text-xs">
-          <span className="text-[#1D3B34] font-medium">档期已记下，接下来选吃什么？</span>
-          <button
-            type="button"
-            onClick={onGoToFood}
-            className="px-3 py-1 rounded-full bg-[#1D3B34] text-white font-medium cursor-pointer shrink-0"
-          >
-            去投餐厅 →
-          </button>
-        </div>
+        <StepFooter
+          disabled={saving}
+          note={
+            <div className="flex items-center justify-between text-xs px-1 mb-2">
+              <span className={saveError ? 'text-[#9A3412]' : 'text-[#5D6E68]'}>
+                {saveError || `已选 ${draftSet.size} / ${allSlots.length} 个小时`}
+              </span>
+              <span className="tabular-nums text-[#5D6E68]">
+                {saving ? '保存中…' : dirty ? '待保存' : '已同步'}
+              </span>
+            </div>
+          }
+          label={
+            saving
+              ? '保存中…'
+              : !me
+                ? '先填昵称开始选时间'
+                : onNext
+                  ? '保存，去选吃什么'
+                  : '保存我的时间'
+          }
+          onClick={() => void handleSaveAndNext()}
+        />
       )}
 
       {/* Heatmap Detail Card + Recommended Continuous Ranges */}
@@ -717,6 +730,11 @@ export const TimeGrid: React.FC<TimeGridProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* 已经存过时间的人（比如发起人）看热力图时，也能接着往下走 */}
+      {viewMode === 'heat' && me?.hasSubmitted && onNext && (
+        <StepFooter label="时间选好了，去选吃什么" onClick={onNext} />
       )}
     </div>
   );
